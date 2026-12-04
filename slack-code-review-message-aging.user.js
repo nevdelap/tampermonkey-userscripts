@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.6.0
+// @version      1.6.1
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -118,17 +118,13 @@
 
   const log = (...args) => { if (CONFIG.debug) console.debug('[pinned-message-counters]', ...args); };
 
-  // Age in days, in local time. 0 means "Today" (since local midnight). Otherwise it is the number of
-  // days from the day of the event up to, but not including, today, leaving out weekends and Queensland
-  // public holidays (see CONFIG). It is never less than 1 for an earlier day, so a Saturday post seen on Monday
-  // reads "Yesterday", not "Today". Days are stepped with setDate, which is safe across daylight saving.
   const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
   // Queensland statewide public holidays for a year, as 'YYYY-MM-DD' keys, following the Holidays Act
   // 1983 rules published by the Queensland Government:
   //   https://www.qld.gov.au/recreation/travel/holidays/public
-  // The dates this produces were checked against that page for 2026 to 2029. Weekend holidays that
-  // move to a weekday are included on that weekday (only weekdays matter, because weekends are
-  // skipped separately).
+  // The dates this produces were checked against that page for 2026 to 2029, including the weekend
+  // dates it lists (Easter Saturday and Sunday, and a New Year's Day, Christmas Day, Boxing Day or
+  // Anzac Day that falls on a weekend), so they are skipped even with skipWeekends turned off.
   const pad2 = (n) => String(n).padStart(2, '0');
   const dayKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 
@@ -148,26 +144,30 @@
     if (holidayCache.has(y)) return holidayCache.get(y);
     const days = new Set();
     const add = (month, day, offset = 0) => days.add(dayKey(new Date(y, month, day + offset)));
-    // The date itself if it is a weekday, otherwise shifted forward by the given days per weekday number.
-    const observed = (month, day, shiftSat, shiftSun) => {
+    // The date itself if it is a weekday, otherwise moved forward by shiftSat or shiftSun days. With
+    // alsoOnTheDay a weekend date is kept as well, because the official list names both days.
+    const observed = (month, day, shiftSat, shiftSun, alsoOnTheDay = false) => {
       const dow = new Date(y, month, day).getDay();
-      add(month, day, dow === 6 ? shiftSat : dow === 0 ? shiftSun : 0);
+      const shift = dow === 6 ? shiftSat : dow === 0 ? shiftSun : 0;
+      add(month, day, shift);
+      if (alsoOnTheDay && shift !== 0) add(month, day);
     };
     const firstMonday = (month) => {
       const first = new Date(y, month, 1).getDay();
       return 1 + ((8 - first) % 7);
     };
 
-    observed(0, 1, 2, 1);   // New Year's Day: Saturday -> Monday 3rd, Sunday -> Monday 2nd
+    observed(0, 1, 2, 1, true); // New Year's Day: Saturday -> also Monday 3rd, Sunday -> also Monday 2nd
     observed(0, 26, 2, 1);  // Australia Day: Saturday or Sunday -> following Monday
     const easter = easterSunday(y);
-    days.add(dayKey(new Date(y, easter.getMonth(), easter.getDate() - 2))); // Good Friday
-    days.add(dayKey(new Date(y, easter.getMonth(), easter.getDate() + 1))); // Easter Monday
+    for (const offset of [-2, -1, 0, 1]) { // Good Friday, Easter Saturday, Easter Sunday, Easter Monday
+      days.add(dayKey(new Date(y, easter.getMonth(), easter.getDate() + offset)));
+    }
     observed(3, 25, 0, 1);  // Anzac Day: Sunday -> Monday, Saturday has no extra day
     add(4, firstMonday(4)); // Labour Day: first Monday in May
     add(9, firstMonday(9)); // King's Birthday: first Monday in October
-    observed(11, 25, 2, 2); // Christmas Day: Saturday -> Monday 27th, Sunday -> Tuesday 27th
-    observed(11, 26, 2, 2); // Boxing Day: Saturday -> Monday 28th, Sunday -> Tuesday 28th
+    observed(11, 25, 2, 2, true); // Christmas Day: Saturday -> also Monday 27th, Sunday -> also Tuesday 27th
+    observed(11, 26, 2, 2, true); // Boxing Day: Saturday -> also Monday 28th, Sunday -> also Tuesday 28th
 
     holidayCache.set(y, days);
     return days;
@@ -178,6 +178,10 @@
     return CONFIG.skipQueenslandHolidays && queenslandHolidays(d.getFullYear()).has(dayKey(d));
   }
 
+  // Age in days, in local time. 0 means "Today" (since local midnight). Otherwise it is the number of
+  // days from the day of the event up to, but not including, today, leaving out weekends and Queensland
+  // public holidays (see CONFIG). It is never less than 1 for an earlier day, so a Saturday post seen on Monday
+  // reads "Yesterday", not "Today". Days are stepped with setDate, which is safe across daylight saving.
   function ageInDays(tsSeconds) {
     const from = startOfDay(new Date(tsSeconds * 1000));
     const to = startOfDay(new Date());
@@ -213,8 +217,8 @@
   const withinHour = (tsSeconds) => Date.now() - tsSeconds * 1000 < HOUR_MS;
   // Append the clock time when the event was more than an hour ago but still today or yesterday.
   // Older than that, the day count is enough.
-  const withTime = (text, tsSeconds) => (
-    !withinHour(tsSeconds) && ageInDays(tsSeconds) <= 1
+  const withTime = (text, tsSeconds, days) => (
+    !withinHour(tsSeconds) && days <= 1
       ? `${text} at ${clockTime(tsSeconds)}` : text);
 
   function isTargetChannel() {
@@ -264,7 +268,7 @@
 
   function describe(postedTs, thread) {
     const posted = ageInDays(postedTs);
-    const postedText = withTime(`Posted: ${posted === 0 ? 'Today' : daysAgo(posted)}`, postedTs);
+    const postedText = withTime(`Posted: ${posted === 0 ? 'Today' : daysAgo(posted)}`, postedTs, posted);
     const postedTone = colourFor(posted);
 
     if (!thread) return { postedText, postedTone, replyText: null, tone: '' }; // Pins tab: posted age only
@@ -283,7 +287,7 @@
     return {
       postedText,
       postedTone,
-      replyText: withTime(`Last reply: ${since === 0 || withinHour(thread.lastReplyTs) ? recentOrToday(thread.lastReplyTs) : daysAgo(since)}`, thread.lastReplyTs),
+      replyText: withTime(`Last reply: ${since === 0 || withinHour(thread.lastReplyTs) ? recentOrToday(thread.lastReplyTs) : daysAgo(since)}`, thread.lastReplyTs, since),
       tone: colourFor(since),
     };
   }
