@@ -19,15 +19,27 @@ It runs entirely in your browser. It needs no Slack API token, OAuth or Slack ap
 
 ## Installation
 
-Follow the general steps in the [README](../README.md#installation), using `slack-code-review-message-aging.user.js`. Then open Slack in the browser (`https://app.slack.com`), set the channel in the script's configuration (see below), go to that channel, and reload the page.
+Follow the general steps in the [README](../README.md#installation), using `slack-code-review-message-aging.user.js`. Then open Slack in the browser (`https://app.slack.com`), go to the channel you want counters in, click the Tampermonkey icon and choose **Set this channel** (see below), and reload the page.
 
 The desktop Slack app is not supported, because it can't run userscripts.
 
 Like every script in the repository, it has `@updateURL` and `@downloadURL` set. See [Updates](../README.md#updates).
 
+## Choosing the channel
+
+The script does nothing until a channel is set.
+
+1. Open the channel in Slack.
+2. Click the Tampermonkey icon and choose **Set this channel** under this script.
+3. The script saves the workspace and channel IDs from the URL in Tampermonkey's storage, and starts working straight away.
+
+The saved channel is kept in your browser, separate from the script's code, so **script updates do not erase it**. It overrides `workspaceId` and `channelId` in `CONFIG`. **Clear saved channel** in the same menu removes it.
+
+This needs the script to be allowed to use Tampermonkey's storage (`@grant GM_getValue` and `GM_setValue`). That is already in the script.
+
 ## Configuration
 
-Edit the `CONFIG` object at the top of the script.
+The `CONFIG` object at the top of the script holds the defaults. Edits there are lost when the script updates, so prefer **Set this channel**. Use `CONFIG` for the other options, or for `channelName` (which has no menu command), knowing you will re-apply those edits after each update.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -40,7 +52,7 @@ Edit the `CONFIG` object at the top of the script.
 | `debounceMs` | `250` | Batching delay for DOM changes. |
 | `debug` | `false` | Logs to the browser console with the prefix `[pinned-message-counters]`. |
 
-You must set `channelId` or `channelName`, or the script does nothing (it logs a warning to the browser console). Setting `channelId` is recommended. It is the most reliable check, because it reads the URL instead of the page title. Both IDs are in the URL when you open the channel: `https://app.slack.com/client/<workspaceId>/<channelId>`.
+If no channel is saved or configured, the script does nothing and logs a warning to the browser console. A channel ID is the most reliable setting. It is the most reliable check, because it reads the URL instead of the page title. Both IDs are in the URL when you open the channel: `https://app.slack.com/client/<workspaceId>/<channelId>`.
 
 ## How it works
 
@@ -76,6 +88,11 @@ To test in a different channel, set `channelId` or `channelName` to it. Turn `de
 
 **Setup**
 - [ ] Script is enabled in Tampermonkey and Slack is loaded at `app.slack.com`.
+- [ ] Before a channel is set, no badges appear and the console shows the "No channel set" warning.
+- [ ] Open a channel and choose **Set this channel**: a confirmation appears and pinned messages there show badges without a reload.
+- [ ] Choosing **Set this channel** on a page that is not a channel (for example the Home tab) shows a message and saves nothing.
+- [ ] After an update to the script (bump `@version` in a test copy), the saved channel still works.
+- [ ] **Clear saved channel** removes the badges again.
 
 **Pinning and unpinning**
 - [ ] A pinned message shows both badges under its reply bar.

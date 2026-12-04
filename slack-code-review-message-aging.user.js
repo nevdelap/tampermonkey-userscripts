@@ -1,14 +1,16 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.3.1
+// @version      1.4.0
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
 // @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
 // @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-aging.user.js
 // @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-aging.user.js
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
 // @noframes
 // ==/UserScript==
 
@@ -19,7 +21,10 @@
    * CONFIGURATION
    * ====================================================================== */
   const CONFIG = {
-    // You must set channelId or channelName, otherwise the script does nothing.
+    // The script does nothing until a channel is set. The easiest way: open the channel in Slack,
+    // then choose "Set this channel" from the Tampermonkey menu. That saves the IDs in Tampermonkey's
+    // storage, which survives script updates and overrides workspaceId and channelId below.
+    // Alternatively set channelId or channelName here (edits here are lost when the script updates).
     //
     // Channel name (without '#'). Used to recognise the channel from the page
     // title ("my-channel (Channel) - ...") when no channelId is configured.
@@ -50,6 +55,50 @@
   /* ======================================================================
    * Constants and helpers
    * ====================================================================== */
+  /* ======================================================================
+   * Saved channel (Tampermonkey storage). Survives script updates.
+   * ====================================================================== */
+  const hasStorage = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+
+  function loadSavedChannel() {
+    if (!hasStorage) return;
+    const channelId = GM_getValue('channelId', '');
+    if (!channelId) return;
+    CONFIG.channelId = channelId;
+    CONFIG.workspaceId = GM_getValue('workspaceId', CONFIG.workspaceId);
+  }
+
+  // Reads /client/<workspaceId>/<channelId> from the current URL.
+  function currentChannelFromUrl() {
+    const m = location.pathname.match(/^\/client\/([^/]+)\/([^/]+)/);
+    return m ? { workspaceId: m[1], channelId: m[2] } : null;
+  }
+
+  function registerMenu() {
+    if (typeof GM_registerMenuCommand !== 'function' || !hasStorage) return;
+    GM_registerMenuCommand('Set this channel', () => {
+      const here = currentChannelFromUrl();
+      if (!here) {
+        alert('Open the channel in Slack first, then choose "Set this channel" again.');
+        return;
+      }
+      GM_setValue('workspaceId', here.workspaceId);
+      GM_setValue('channelId', here.channelId);
+      CONFIG.workspaceId = here.workspaceId;
+      CONFIG.channelId = here.channelId;
+      schedule();
+      alert('Saved. Pinned messages in this channel will now show counters.');
+    });
+    GM_registerMenuCommand('Clear saved channel', () => {
+      GM_setValue('workspaceId', '');
+      GM_setValue('channelId', '');
+      CONFIG.workspaceId = '';
+      CONFIG.channelId = '';
+      schedule();
+      alert('Cleared. The script uses the CONFIG values in the script again.');
+    });
+  }
+
   const BADGE_CLASS = 'djr-badge';
   const STYLE_ID = 'djr-style';
   const HOUR_MS = 60 * 60 * 1000;
@@ -281,6 +330,8 @@
   }
 
   function start() {
+    loadSavedChannel();
+    registerMenu();
     observer = new MutationObserver((mutations) => {
       if (mutations.every(isOwnMutation)) return;
       schedule();
@@ -296,7 +347,7 @@
     setInterval(process, CONFIG.refreshIntervalMs); // age counters as time passes
     schedule();
     if (!CONFIG.channelId && !CONFIG.channelName) {
-      console.warn('[pinned-message-counters] Set CONFIG.channelId or CONFIG.channelName in the script to enable it.');
+      console.warn('[pinned-message-counters] No channel set. Open the channel and choose "Set this channel" in the Tampermonkey menu.');
     }
     log('started');
   }
