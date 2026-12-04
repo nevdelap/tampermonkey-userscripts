@@ -19,11 +19,17 @@ It runs entirely in your browser. It needs no Slack API token, OAuth or Slack ap
 
 ## Installation
 
-Follow the general steps in the [README](../README.md#installation), using `slack-code-review-message-aging.user.js`. Then open Slack in the browser (`https://app.slack.com`), go to the channel you want counters in, click the Tampermonkey icon and choose **Set this channel** (see below), and reload the page.
+Follow the general steps in the [README](../README.md#installation), using `slack-code-review-message-aging.user.js`. Then open Slack in the browser (`https://app.slack.com`), go to the channel you want counters in, click the Tampermonkey icon and choose **Set this channel** (see below). It takes effect straight away.
 
 The desktop Slack app is not supported, because it can't run userscripts.
 
 Like every script in the repository, it has `@updateURL` and `@downloadURL` set. See [Updates](../README.md#updates).
+
+## Upgrading from an earlier version
+
+An earlier version of this script had a different `@name`. Tampermonkey identifies a script by its name and namespace, so an existing install does not update in place. Install this version as a new script and **delete the old copy**, or both will run and show two badge rows on each pinned message (each copy draws its own badge).
+
+The `channelName` default is now empty, and the script does nothing until a channel is chosen. If you had set the channel by editing the script, open the channel once and choose **Set this channel** (next section).
 
 ## Choosing the channel
 
@@ -52,7 +58,7 @@ The `CONFIG` object at the top of the script holds the defaults. Edits there are
 | `debounceMs` | `250` | Batching delay for DOM changes. |
 | `debug` | `false` | Logs to the browser console with the prefix `[pinned-message-counters]`. |
 
-If no channel is saved or configured, the script does nothing and logs a warning to the browser console. A channel ID is the most reliable setting. It is the most reliable check, because it reads the URL instead of the page title. Both IDs are in the URL when you open the channel: `https://app.slack.com/client/<workspaceId>/<channelId>`.
+If no channel is saved or configured, the script does nothing and logs a warning to the browser console. The channel ID is the most reliable check, because it reads the URL instead of the page title. Both IDs are in the URL when you open the channel: `https://app.slack.com/client/<workspaceId>/<channelId>`.
 
 ## How it works
 
@@ -84,7 +90,7 @@ A `MutationObserver` on the page body triggers a debounced pass. The observer is
 
 ## Manual test checklist
 
-To test in a different channel, set `channelId` or `channelName` to it. Turn `debug` on if something looks wrong.
+To test in a different channel, open it and choose **Set this channel**. Turn `debug` on if something looks wrong.
 
 **Setup**
 - [ ] Script is enabled in Tampermonkey and Slack is loaded at `app.slack.com`.
@@ -92,7 +98,7 @@ To test in a different channel, set `channelId` or `channelName` to it. Turn `de
 - [ ] Open a channel and choose **Set this channel**: a confirmation appears and pinned messages there show badges without a reload.
 - [ ] Choosing **Set this channel** on a page that is not a channel (for example the Home tab) shows a message and saves nothing.
 - [ ] After an update to the script (bump `@version` in a test copy), the saved channel still works.
-- [ ] **Clear saved channel** removes the badges again.
+- [ ] **Clear saved channel** stops the badges (unless `CONFIG` sets a channel, in which case the script falls back to that).
 
 **Pinning and unpinning**
 - [ ] A pinned message shows both badges under its reply bar.

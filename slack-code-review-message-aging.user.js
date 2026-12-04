@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.4.0
+// @version      1.4.1
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -53,11 +53,11 @@
   };
 
   /* ======================================================================
-   * Constants and helpers
-   * ====================================================================== */
-  /* ======================================================================
    * Saved channel (Tampermonkey storage). Survives script updates.
    * ====================================================================== */
+  // The values written in CONFIG above, kept so "Clear saved channel" can restore them.
+  const DEFAULT_CHANNEL = { workspaceId: CONFIG.workspaceId, channelId: CONFIG.channelId };
+
   const hasStorage = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
 
   function loadSavedChannel() {
@@ -92,15 +92,18 @@
     GM_registerMenuCommand('Clear saved channel', () => {
       GM_setValue('workspaceId', '');
       GM_setValue('channelId', '');
-      CONFIG.workspaceId = '';
-      CONFIG.channelId = '';
+      CONFIG.workspaceId = DEFAULT_CHANNEL.workspaceId;
+      CONFIG.channelId = DEFAULT_CHANNEL.channelId;
       schedule();
       alert('Cleared. The script uses the CONFIG values in the script again.');
     });
   }
 
-  const BADGE_CLASS = 'djr-badge';
-  const STYLE_ID = 'djr-style';
+  /* ======================================================================
+   * Constants and helpers
+   * ====================================================================== */
+  const BADGE_CLASS = 'pma-badge';
+  const STYLE_ID = 'pma-style';
   const HOUR_MS = 60 * 60 * 1000;
   const DAY_MS = 24 * HOUR_MS;
 
@@ -163,14 +166,14 @@
     style.id = STYLE_ID;
     style.textContent = `
       .${BADGE_CLASS} { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; font-size: 12px; line-height: 18px; }
-      .${BADGE_CLASS} .djr-pill { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: 10px;
+      .${BADGE_CLASS} .pma-pill { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: 10px;
         border: 1px solid rgba(128,128,128,.4); background: rgba(128,128,128,.12); color: inherit; white-space: nowrap; }
-      .${BADGE_CLASS} .djr-pill[data-tone="green"] { --djr-dot: #2eb67d; border-color: rgba(46,182,125,.8); background: rgba(46,182,125,.16); }
-      .${BADGE_CLASS} .djr-pill[data-tone="amber"] { --djr-dot: #ecb22e; border-color: rgba(236,157,0,.9); background: rgba(236,157,0,.18); }
-      .${BADGE_CLASS} .djr-pill[data-tone="red"]   { --djr-dot: #e01e5a; border-color: rgba(224,30,90,.85); background: rgba(224,30,90,.16); }
-      .${BADGE_CLASS} .djr-pill[data-tone="unseen"] { border-color: #c4c4c4; background: #fff; color: #1d1c1d; }
-      .${BADGE_CLASS} .djr-pill[data-tone="unseen"]::before { display: none; }
-      .${BADGE_CLASS} .djr-pill[data-tone]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--djr-dot); }
+      .${BADGE_CLASS} .pma-pill[data-tone="green"] { --pma-dot: #2eb67d; border-color: rgba(46,182,125,.8); background: rgba(46,182,125,.16); }
+      .${BADGE_CLASS} .pma-pill[data-tone="amber"] { --pma-dot: #ecb22e; border-color: rgba(236,157,0,.9); background: rgba(236,157,0,.18); }
+      .${BADGE_CLASS} .pma-pill[data-tone="red"]   { --pma-dot: #e01e5a; border-color: rgba(224,30,90,.85); background: rgba(224,30,90,.16); }
+      .${BADGE_CLASS} .pma-pill[data-tone="unseen"] { border-color: #c4c4c4; background: #fff; color: #1d1c1d; }
+      .${BADGE_CLASS} .pma-pill[data-tone="unseen"]::before { display: none; }
+      .${BADGE_CLASS} .pma-pill[data-tone]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--pma-dot); }
     `;
     document.head.appendChild(style);
   }
@@ -206,7 +209,7 @@
 
   function makePill(text, tone, hint) {
     const el = document.createElement('span');
-    el.className = 'djr-pill';
+    el.className = 'pma-pill';
     el.textContent = text;
     if (tone) el.dataset.tone = tone;
     if (hint) el.title = hint;
