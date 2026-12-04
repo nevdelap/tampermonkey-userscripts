@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.6.1
+// @version      1.6.2
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -197,7 +197,17 @@
     return Math.max(1, n);
   }
   const plural = (n) => `${n} day${n === 1 ? '' : 's'}`;
-  const daysAgo = (n) => (n === 1 ? 'Yesterday' : `${plural(n)} ago`);
+  // True when the event was on the calendar day before today.
+  function isCalendarYesterday(tsSeconds) {
+    const yesterday = startOfDay(new Date());
+    yesterday.setDate(yesterday.getDate() - 1);
+    return startOfDay(new Date(tsSeconds * 1000)).getTime() === yesterday.getTime();
+  }
+  // The previous working day reads "Yesterday", unless a weekend or holiday sits between it and today
+  // (so yesterday was not that day), in which case it reads as the weekday name, e.g. "Friday".
+  const previousDayLabel = (tsSeconds) => (isCalendarYesterday(tsSeconds)
+    ? 'Yesterday' : new Date(tsSeconds * 1000).toLocaleDateString(undefined, { weekday: 'long' }));
+  const daysAgo = (n, tsSeconds) => (n === 1 ? previousDayLabel(tsSeconds) : `${plural(n)} ago`);
   // "12 minutes ago" / "just now" within the last hour (even across midnight), otherwise "Today"
   // (withTime adds the clock time).
   function recentOrToday(tsSeconds) {
@@ -268,7 +278,7 @@
 
   function describe(postedTs, thread) {
     const posted = ageInDays(postedTs);
-    const postedText = withTime(`Posted: ${posted === 0 ? 'Today' : daysAgo(posted)}`, postedTs, posted);
+    const postedText = withTime(`Posted: ${posted === 0 ? 'Today' : daysAgo(posted, postedTs)}`, postedTs, posted);
     const postedTone = colourFor(posted);
 
     if (!thread) return { postedText, postedTone, replyText: null, tone: '' }; // Pins tab: posted age only
@@ -277,7 +287,7 @@
       return {
         postedText,
         postedTone,
-        replyText: posted === 0 ? 'No replies today' : posted === 1 ? 'No replies since yesterday' : `No replies for ${plural(posted)}`,
+        replyText: posted === 0 ? 'No replies today' : posted === 1 ? `No replies since ${previousDayLabel(postedTs).replace('Yesterday', 'yesterday')}` : `No replies for ${plural(posted)}`,
         tone: colourFor(posted),
       };
     }
@@ -287,7 +297,7 @@
     return {
       postedText,
       postedTone,
-      replyText: withTime(`Last reply: ${since === 0 || withinHour(thread.lastReplyTs) ? recentOrToday(thread.lastReplyTs) : daysAgo(since)}`, thread.lastReplyTs, since),
+      replyText: withTime(`Last reply: ${since === 0 || withinHour(thread.lastReplyTs) ? recentOrToday(thread.lastReplyTs) : daysAgo(since, thread.lastReplyTs)}`, thread.lastReplyTs, since),
       tone: colourFor(since),
     };
   }
