@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.4.1
+// @version      1.5.0
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -35,12 +35,12 @@
     workspaceId: '',
     channelId: '',
 
-    // Colour thresholds for the "last reply" badge, in whole days.
+    // Colour thresholds for the "posted" and "last reply" badges, in whole days.
     //   0 .. amberFromDays-1  -> green
     //   amberFromDays .. redFromDays-1 -> amber
     //   redFromDays and above -> red
-    amberFromDays: 3,
-    redFromDays: 7,
+    amberFromDays: 2,
+    redFromDays: 4,
 
     // How often badges are recalculated as time passes (milliseconds).
     refreshIntervalMs: 60 * 1000,
@@ -187,21 +187,24 @@
   function describe(postedTs, thread) {
     const posted = calendarDays(postedTs);
     const postedText = withTime(`Posted: ${posted === 0 ? 'Today' : daysAgo(posted)}`, postedTs);
+    const postedTone = colourFor(posted);
 
-    if (!thread) return { postedText, replyText: null, tone: '' }; // Pins tab: posted age only
+    if (!thread) return { postedText, postedTone, replyText: null, tone: '' }; // Pins tab: posted age only
 
     if (!thread.hasReplies) {
       return {
         postedText,
+        postedTone,
         replyText: posted === 0 ? 'No replies today' : posted === 1 ? 'No replies since yesterday' : `No replies for ${plural(posted)}`,
         tone: colourFor(posted),
       };
     }
-    if (thread.lastReplyTs == null) return { postedText, replyText: 'Not seen yet', tone: 'unseen', hint: HINT_NO_TIME };
+    if (thread.lastReplyTs == null) return { postedText, postedTone, replyText: 'Not seen yet', tone: 'unseen', hint: HINT_NO_TIME };
 
     const since = calendarDays(thread.lastReplyTs);
     return {
       postedText,
+      postedTone,
       replyText: withTime(`Last reply: ${since === 0 || withinHour(thread.lastReplyTs) ? recentOrToday(thread.lastReplyTs) : daysAgo(since)}`, thread.lastReplyTs),
       tone: colourFor(since),
     };
@@ -222,8 +225,8 @@
     existing.forEach((el, i) => { if (i > 0) el.remove(); });
     let badge = existing[0];
 
-    const { postedText, replyText, tone, hint } = describe(postedTs, thread);
-    const signature = `${key}|${postedText}|${replyText || ''}|${tone}|${hint || ''}`;
+    const { postedText, postedTone, replyText, tone, hint } = describe(postedTs, thread);
+    const signature = `${key}|${postedText}|${postedTone}|${replyText || ''}|${tone}|${hint || ''}`;
     if (badge && badge.dataset.sig === signature && host.lastElementChild === badge) return;
 
     if (!badge) {
@@ -232,7 +235,7 @@
       badge.setAttribute('data-stringify-ignore', 'true'); // keep out of copied text
     }
     badge.dataset.sig = signature;
-    badge.replaceChildren(makePill(postedText, ''));
+    badge.replaceChildren(makePill(postedText, postedTone));
     if (replyText) badge.appendChild(makePill(replyText, tone, hint));
     host.appendChild(badge); // (re)appends so the badge stays last, below the reply bar
   }

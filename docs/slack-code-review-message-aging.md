@@ -10,8 +10,7 @@ Posted: 12 days ago | No replies for 12 days
 Posted: Today       | Not seen yet
 ```
 
-- **Posted** is neutral.
-- **Last reply** (or **No replies for N days**) is coloured: green for 0–2 days, amber for 3–6 days, red for 7 or more.
+- Both pills are coloured on the same scale: green for 0–1 days, amber for 2–3 days, red for 4 or more. **Posted** is coloured by how long ago the message was posted, and **Last reply** (or **No replies for N days**) by how long ago the last reply was (or, with no replies, the posted age).
 - Days are calendar days in your local time. "Today" means since midnight, "Yesterday" means the previous calendar day, then "2 days ago" and so on. A last reply in the past hour shows how long ago it was, for example "Last reply: 12 minutes ago" or "Last reply: just now". Anything from today or yesterday that is more than an hour old shows its local clock time as h:mm AM/PM instead, for example "Last reply: Today at 2:15 PM" or "Posted: Yesterday at 9:40 AM". Older than yesterday shows days only.
 - Only pinned messages are decorated. Unpinning removes the badges and pinning adds them.
 
@@ -52,8 +51,8 @@ The `CONFIG` object at the top of the script holds the defaults. Edits there are
 | `channelName` | `''` | Channel name (without `#`), used only when `channelId` is empty. |
 | `workspaceId` | `''` | Only run in this workspace ID (the `T…` part of the Slack URL). Empty disables the restriction. |
 | `channelId` | `''` | Only run in this channel ID (the `C…` part of the URL). Empty falls back to matching `channelName`. |
-| `amberFromDays` | `3` | Reply age (days) where amber starts. |
-| `redFromDays` | `7` | Reply age (days) where red starts. |
+| `amberFromDays` | `2` | Age (days) where amber starts, for both the Posted and Last reply pills. |
+| `redFromDays` | `4` | Age (days) where red starts, for both pills. |
 | `refreshIntervalMs` | `60000` | How often counters are recalculated as time passes. |
 | `debounceMs` | `250` | Batching delay for DOM changes. |
 | `debug` | `false` | Logs to the browser console with the prefix `[pinned-message-counters]`. |
@@ -111,8 +110,9 @@ To test in a different channel, open it and choose **Set this channel**. Turn `d
 - [ ] A message posted within the last hour shows "Posted: Today", and one posted earlier today shows "Posted: Today at 9:40 AM" (the time matches Slack's hover time).
 - [ ] A message with no replies shows "No replies for N days" ("No replies today" or "No replies since yesterday" for the first two days), coloured by its age.
 - [ ] A message with replies shows "Last reply: …" matching the newest reply's time in the thread.
-- [ ] Colours: 0–2 days green, 3–6 amber, 7 or more red.
-- [ ] Posted badge stays neutral grey.
+- [ ] Colours on both pills: 0–1 days green, 2–3 amber, 4 or more red.
+- [ ] The Posted pill is coloured by the message's age, and the Last reply pill by the last reply's age, so they can differ.
+- [ ] On the **Pins** tab, the Posted pill is coloured too.
 - [ ] Anything from today or yesterday that is more than an hour old shows its clock time, such as "at 2:15 PM", matching the time Slack shows on hover. Under an hour, and anything older than yesterday, shows no clock time. Noon reads "12:xx PM" and midnight reads "12:xx AM".
 - [ ] A reply from 11:59 pm yesterday reads "Last reply: N minutes ago" for its first hour, then "Last reply: Yesterday at 11:59 PM". A reply from 12:01 am today reads "Last reply: Today at 12:01 AM" late in the evening. Two days back reads "2 days ago" with no clock time.
 - [ ] A pinned message with replies whose reply bar has no `data-ts` shows a white "Not seen yet" pill with an explanatory tooltip, not a coloured one.
