@@ -11,7 +11,7 @@ Posted: Today       | Not seen yet
 ```
 
 - Both pills are coloured on the same scale: green for 0–1 days, amber for 2–3 days, red for 4 or more. **Posted** is coloured by how long ago the message was posted, and **Last reply** (or **No replies for N days**) by how long ago the last reply was (or, with no replies, the posted age).
-- Days are calendar days in your local time. "Today" means since midnight, "Yesterday" means the previous calendar day, then "2 days ago" and so on. A last reply in the past hour shows how long ago it was, for example "Last reply: 12 minutes ago" or "Last reply: just now". Anything from today or yesterday that is more than an hour old shows its local clock time as h:mm AM/PM instead, for example "Last reply: Today at 2:15 PM" or "Posted: Yesterday at 9:40 AM". Older than yesterday shows days only.
+- Day counts are working days in your local time: weekends and Queensland public holidays are not counted (see "Working days" below). "Today" means since midnight. "Yesterday" means the previous working day, so a message posted on Friday reads "Yesterday" on Monday, then "2 days ago" and so on. A last reply in the past hour shows how long ago it was, for example "Last reply: 12 minutes ago" or "Last reply: just now". Anything from today or yesterday that is more than an hour old shows its local clock time as h:mm AM/PM instead, for example "Last reply: Today at 2:15 PM" or "Posted: Yesterday at 9:40 AM". Anything older shows days only.
 - Only pinned messages are decorated. Unpinning removes the badges and pinning adds them.
 
 It runs entirely in your browser. It needs no Slack API token, OAuth or Slack app, and it sends nothing anywhere. It only reads timestamps from the page Slack has already rendered.
@@ -53,11 +53,24 @@ The `CONFIG` object at the top of the script holds the defaults. Edits there are
 | `channelId` | `''` | Only run in this channel ID (the `C…` part of the URL). Empty falls back to matching `channelName`. |
 | `amberFromDays` | `2` | Age (days) where amber starts, for both the Posted and Last reply pills. |
 | `redFromDays` | `4` | Age (days) where red starts, for both pills. |
+| `skipWeekends` | `true` | Leave Saturdays and Sundays out of the day counts. |
+| `skipQueenslandHolidays` | `true` | Leave Queensland statewide public holidays out of the day counts. |
+| `extraHolidays` | `[]` | More dates to skip, as `'YYYY-MM-DD'` strings, for example the Brisbane Ekka day. |
 | `refreshIntervalMs` | `60000` | How often counters are recalculated as time passes. |
 | `debounceMs` | `250` | Batching delay for DOM changes. |
 | `debug` | `false` | Logs to the browser console with the prefix `[pinned-message-counters]`. |
 
 If no channel is saved or configured, the script does nothing and logs a warning to the browser console. The channel ID is the most reliable check, because it reads the URL instead of the page title. Both IDs are in the URL when you open the channel: `https://app.slack.com/client/<workspaceId>/<channelId>`.
+
+## Working days
+
+The Posted and Last reply counts only count working days, so a message that arrives before a weekend or a public holiday doesn't look overdue when you get back.
+
+- **How it counts:** the age is the number of days from the day of the event up to, but not including, today, leaving out weekends and public holidays. A message posted on Friday is 1 day old on Monday, and 2 days old on Tuesday.
+- **Never zero on a later day:** any message from an earlier day counts as at least 1 day, so a Saturday post seen on Monday reads "Yesterday", not "Today".
+- **Queensland holidays** are worked out by the script from the rules in the Queensland Government's Holidays Act, with no network request, so there is no list to update each year: New Year's Day, Australia Day, Good Friday, Easter Monday, Anzac Day, Labour Day (first Monday in May), the King's Birthday (first Monday in October), Christmas Day and Boxing Day. Holidays that fall on a weekend move to the weekday the Act gives them. The dates were checked against the Queensland Government's [published list](https://www.qld.gov.au/recreation/travel/holidays/public) for 2026 to 2029.
+- **Not included:** the Brisbane-only Royal Queensland Show (Ekka) day, other regional show days, and the part-day Christmas Eve holiday (6 pm to midnight). Add a date such as the Ekka Wednesday to `extraHolidays` to skip it.
+- **Turning it off:** set `skipWeekends` and `skipQueenslandHolidays` to `false` to count every calendar day.
 
 ## How it works
 
@@ -84,7 +97,8 @@ A `MutationObserver` on the page body triggers a debounced pass. The observer is
 - **The Pins tab shows the posted age only.** Its entries render no reply bar, and reply data from the main list would go stale while the tab is open, so no last-reply badge is shown there. The full badge appears on the same message in the Messages tab.
 - **Replies are counted as Slack counts them.** A reply broadcast to the channel, or a deleted reply, follows whatever Slack puts in the reply bar. Deleted replies may leave the last-reply time stale until Slack refreshes the bar.
 - **Messages are not content-filtered.** Every pinned message in the configured channel is decorated, including pinned announcements that aren't review requests.
-- **Browser only.** Time is measured against your computer's clock.
+- **Browser only.** Time is measured against your computer's clock and time zone.
+- **Holidays follow the current Queensland rules.** If the Holidays Act changes how a holiday is observed, the script needs updating.
 - **Threads side panel is not decorated.** Only the main list and the Pins tab are.
 
 ## Manual test checklist
@@ -114,7 +128,11 @@ To test in a different channel, open it and choose **Set this channel**. Turn `d
 - [ ] The Posted pill is coloured by the message's age, and the Last reply pill by the last reply's age, so they can differ.
 - [ ] On the **Pins** tab, the Posted pill is coloured too.
 - [ ] Anything from today or yesterday that is more than an hour old shows its clock time, such as "at 2:15 PM", matching the time Slack shows on hover. Under an hour, and anything older than yesterday, shows no clock time. Noon reads "12:xx PM" and midnight reads "12:xx AM".
-- [ ] A reply from 11:59 pm yesterday reads "Last reply: N minutes ago" for its first hour, then "Last reply: Yesterday at 11:59 PM". A reply from 12:01 am today reads "Last reply: Today at 12:01 AM" late in the evening. Two days back reads "2 days ago" with no clock time.
+- [ ] A message posted on Friday reads "Yesterday" on Monday morning and "2 days ago" on Tuesday, in both pills.
+- [ ] A message posted before a Queensland public holiday weekend (for example the Thursday before Easter) reads "Yesterday" on the Tuesday after Easter Monday.
+- [ ] A message posted on a Saturday and seen on Monday reads "Yesterday", not "Today".
+- [ ] With `skipWeekends` and `skipQueenslandHolidays` set to `false`, a Friday post reads "3 days ago" on Monday.
+- [ ] A reply from 11:59 pm the previous working day reads "Last reply: N minutes ago" for its first hour, then "Last reply: Yesterday at 11:59 PM". A reply from 12:01 am today reads "Last reply: Today at 12:01 AM" late in the evening. Two working days back reads "2 days ago" with no clock time.
 - [ ] A pinned message with replies whose reply bar has no `data-ts` shows a white "Not seen yet" pill with an explanatory tooltip, not a coloured one.
 
 **New replies**

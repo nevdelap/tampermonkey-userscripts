@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.5.0
+// @version      1.6.0
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -41,6 +41,16 @@
     //   redFromDays and above -> red
     amberFromDays: 2,
     redFromDays: 4,
+
+    // Count only working days in the day counts, so a message posted on Friday reads "Yesterday" on
+    // Monday. Set skipWeekends or skipQueenslandHolidays to false to count those days again.
+    skipWeekends: true,
+    // Skip Queensland statewide public holidays. They are worked out in the script (no network), from
+    // the rules at https://www.qld.gov.au/recreation/travel/holidays/public
+    // Not included: the Brisbane-only Royal Queensland Show day and the part-day Christmas Eve holiday.
+    // Add any other dates to skip (for example the Ekka day) as 'YYYY-MM-DD' strings.
+    skipQueenslandHolidays: true,
+    extraHolidays: [],
 
     // How often badges are recalculated as time passes (milliseconds).
     refreshIntervalMs: 60 * 1000,
@@ -105,15 +115,83 @@
   const BADGE_CLASS = 'pma-badge';
   const STYLE_ID = 'pma-style';
   const HOUR_MS = 60 * 60 * 1000;
-  const DAY_MS = 24 * HOUR_MS;
 
   const log = (...args) => { if (CONFIG.debug) console.debug('[pinned-message-counters]', ...args); };
 
-  // Calendar days in local time: "Today" means since local midnight; 1 means yesterday, and so on.
-  // Rounded because a day is 23 or 25 hours long across a daylight saving change.
+  // Age in days, in local time. 0 means "Today" (since local midnight). Otherwise it is the number of
+  // days from the day of the event up to, but not including, today, leaving out weekends and Queensland
+  // public holidays (see CONFIG). It is never less than 1 for an earlier day, so a Saturday post seen on Monday
+  // reads "Yesterday", not "Today". Days are stepped with setDate, which is safe across daylight saving.
   const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const calendarDays = (tsSeconds) => Math.max(0, Math.round(
-    (startOfDay(new Date()) - startOfDay(new Date(tsSeconds * 1000))) / DAY_MS));
+  // Queensland statewide public holidays for a year, as 'YYYY-MM-DD' keys, following the Holidays Act
+  // 1983 rules published by the Queensland Government:
+  //   https://www.qld.gov.au/recreation/travel/holidays/public
+  // The dates this produces were checked against that page for 2026 to 2029. Weekend holidays that
+  // move to a weekday are included on that weekday (only weekdays matter, because weekends are
+  // skipped separately).
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dayKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+
+  function easterSunday(y) { // anonymous Gregorian algorithm
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100;
+    const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+    const m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31);
+    return new Date(y, month - 1, ((h + l - 7 * m + 114) % 31) + 1);
+  }
+
+  const holidayCache = new Map(); // year -> Set of day keys
+
+  function queenslandHolidays(y) {
+    if (holidayCache.has(y)) return holidayCache.get(y);
+    const days = new Set();
+    const add = (month, day, offset = 0) => days.add(dayKey(new Date(y, month, day + offset)));
+    // The date itself if it is a weekday, otherwise shifted forward by the given days per weekday number.
+    const observed = (month, day, shiftSat, shiftSun) => {
+      const dow = new Date(y, month, day).getDay();
+      add(month, day, dow === 6 ? shiftSat : dow === 0 ? shiftSun : 0);
+    };
+    const firstMonday = (month) => {
+      const first = new Date(y, month, 1).getDay();
+      return 1 + ((8 - first) % 7);
+    };
+
+    observed(0, 1, 2, 1);   // New Year's Day: Saturday -> Monday 3rd, Sunday -> Monday 2nd
+    observed(0, 26, 2, 1);  // Australia Day: Saturday or Sunday -> following Monday
+    const easter = easterSunday(y);
+    days.add(dayKey(new Date(y, easter.getMonth(), easter.getDate() - 2))); // Good Friday
+    days.add(dayKey(new Date(y, easter.getMonth(), easter.getDate() + 1))); // Easter Monday
+    observed(3, 25, 0, 1);  // Anzac Day: Sunday -> Monday, Saturday has no extra day
+    add(4, firstMonday(4)); // Labour Day: first Monday in May
+    add(9, firstMonday(9)); // King's Birthday: first Monday in October
+    observed(11, 25, 2, 2); // Christmas Day: Saturday -> Monday 27th, Sunday -> Tuesday 27th
+    observed(11, 26, 2, 2); // Boxing Day: Saturday -> Monday 28th, Sunday -> Tuesday 28th
+
+    holidayCache.set(y, days);
+    return days;
+  }
+
+  function isSkippedHoliday(d) {
+    if (CONFIG.extraHolidays.includes(dayKey(d))) return true;
+    return CONFIG.skipQueenslandHolidays && queenslandHolidays(d.getFullYear()).has(dayKey(d));
+  }
+
+  function ageInDays(tsSeconds) {
+    const from = startOfDay(new Date(tsSeconds * 1000));
+    const to = startOfDay(new Date());
+    if (to <= from) return 0;
+    let n = 0;
+    for (const d = new Date(from); d < to; d.setDate(d.getDate() + 1)) {
+      const weekday = d.getDay();
+      const weekend = weekday === 0 || weekday === 6;
+      if (CONFIG.skipWeekends && weekend) continue;
+      if (isSkippedHoliday(d)) continue;
+      n++;
+    }
+    return Math.max(1, n);
+  }
   const plural = (n) => `${n} day${n === 1 ? '' : 's'}`;
   const daysAgo = (n) => (n === 1 ? 'Yesterday' : `${plural(n)} ago`);
   // "12 minutes ago" / "just now" within the last hour (even across midnight), otherwise "Today"
@@ -136,7 +214,7 @@
   // Append the clock time when the event was more than an hour ago but still today or yesterday.
   // Older than that, the day count is enough.
   const withTime = (text, tsSeconds) => (
-    !withinHour(tsSeconds) && calendarDays(tsSeconds) <= 1
+    !withinHour(tsSeconds) && ageInDays(tsSeconds) <= 1
       ? `${text} at ${clockTime(tsSeconds)}` : text);
 
   function isTargetChannel() {
@@ -185,7 +263,7 @@
   const HINT_NO_TIME = 'This message has replies, but Slack has not shown the time of the last one on the page yet. The script does not guess from the reply count.';
 
   function describe(postedTs, thread) {
-    const posted = calendarDays(postedTs);
+    const posted = ageInDays(postedTs);
     const postedText = withTime(`Posted: ${posted === 0 ? 'Today' : daysAgo(posted)}`, postedTs);
     const postedTone = colourFor(posted);
 
@@ -201,7 +279,7 @@
     }
     if (thread.lastReplyTs == null) return { postedText, postedTone, replyText: 'Not seen yet', tone: 'unseen', hint: HINT_NO_TIME };
 
-    const since = calendarDays(thread.lastReplyTs);
+    const since = ageInDays(thread.lastReplyTs);
     return {
       postedText,
       postedTone,
