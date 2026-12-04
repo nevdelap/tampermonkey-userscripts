@@ -1,0 +1,124 @@
+# Slack pinned message aging counters
+
+Script: [`slack-code-review-message-aging.user.js`](../slack-code-review-message-aging.user.js)
+
+A Tampermonkey userscript that shows how long pinned messages in a Slack channel of your choice have been waiting. It adds two compact badges under each pinned message (the Pins tab shows only the Posted badge):
+
+```
+Posted: 12 days ago | Last reply: Yesterday at 4:05 PM
+Posted: 12 days ago | No replies for 12 days
+Posted: Today       | Not seen yet
+```
+
+- **Posted** is neutral.
+- **Last reply** (or **No replies for N days**) is coloured: green for 0–2 days, amber for 3–6 days, red for 7 or more.
+- Days are calendar days in your local time. "Today" means since midnight, "Yesterday" means the previous calendar day, then "2 days ago" and so on. A last reply in the past hour shows how long ago it was, for example "Last reply: 12 minutes ago" or "Last reply: just now". Anything from today or yesterday that is more than an hour old shows its local clock time as h:mm AM/PM instead, for example "Last reply: Today at 2:15 PM" or "Posted: Yesterday at 9:40 AM". Older than yesterday shows days only.
+- Only pinned messages are decorated. Unpinning removes the badges and pinning adds them.
+
+It runs entirely in your browser. It needs no Slack API token, OAuth or Slack app, and it sends nothing anywhere. It only reads timestamps from the page Slack has already rendered.
+
+## Installation
+
+Follow the general steps in the [README](../README.md#installation), using `slack-code-review-message-aging.user.js`. Then open Slack in the browser (`https://app.slack.com`), set the channel in the script's configuration (see below), go to that channel, and reload the page.
+
+The desktop Slack app is not supported, because it can't run userscripts.
+
+Like every script in the repository, it has `@updateURL` and `@downloadURL` set. See [Updates](../README.md#updates).
+
+## Configuration
+
+Edit the `CONFIG` object at the top of the script.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `channelName` | `''` | Channel name (without `#`), used only when `channelId` is empty. |
+| `workspaceId` | `''` | Only run in this workspace ID (the `T…` part of the Slack URL). Empty disables the restriction. |
+| `channelId` | `''` | Only run in this channel ID (the `C…` part of the URL). Empty falls back to matching `channelName`. |
+| `amberFromDays` | `3` | Reply age (days) where amber starts. |
+| `redFromDays` | `7` | Reply age (days) where red starts. |
+| `refreshIntervalMs` | `60000` | How often counters are recalculated as time passes. |
+| `debounceMs` | `250` | Batching delay for DOM changes. |
+| `debug` | `false` | Logs to the browser console with the prefix `[pinned-message-counters]`. |
+
+You must set `channelId` or `channelName`, or the script does nothing (it logs a warning to the browser console). Setting `channelId` is recommended. It is the most reliable check, because it reads the URL instead of the page title. Both IDs are in the URL when you open the channel: `https://app.slack.com/client/<workspaceId>/<channelId>`.
+
+## How it works
+
+All data comes from stable `data-*` attributes in Slack's rendered DOM, not generated class names.
+
+| Data | Source |
+| --- | --- |
+| Message list | `[data-qa="message_pane"] [data-qa="message_container"]` |
+| Posted time | `data-msg-ts` on the container |
+| Pinned | `data-qa-label="pinned"` on the container |
+| Has replies | presence of `[data-qa="reply_bar"]` |
+| Latest reply time | `data-ts` on `[data-qa="reply_bar_hover_last_reply"]` |
+| Channel (when no `channelId`) | the page title, `<channel-name> (Channel) - …`, ignoring Slack's leading `*` (unread) or `!` (mention) |
+| Pins tab items | `[data-qa="virtual-list-item"][data-item-key=<ts>]` |
+
+A `MutationObserver` on the page body triggers a debounced pass. The observer is disconnected while the script writes its own badges, so it can't trigger itself, and each message has at most one badge. Slack's virtualised list recycles rows, so every pass recomputes from the row currently on screen.
+
+## Limitations
+
+- **Selectors can break.** These attributes aren't a public API. If Slack changes them, badges disappear (they do not show wrong numbers). Turn on `debug` and re-inspect.
+- **A pin can briefly show "No replies" while it renders.** If a pinned message's reply bar has not rendered yet, the badge can show "No replies for N days" (coloured by age) until the next pass, which corrects it within a moment.
+- **Only rendered messages are counted.** Slack virtualises the list, so a pinned message that has been scrolled far off-screen and unloaded has no badge until it renders again.
+- **Latest reply time depends on the reply bar.** Slack exposes it only through the `data-ts` of the reply bar's "last reply" element. The reply count alone is never used to guess. If the element is missing, the badge says **Not seen yet** (white, uncoloured, with a tooltip explaining why).
+- **The Pins tab shows the posted age only.** Its entries render no reply bar, and reply data from the main list would go stale while the tab is open, so no last-reply badge is shown there. The full badge appears on the same message in the Messages tab.
+- **Replies are counted as Slack counts them.** A reply broadcast to the channel, or a deleted reply, follows whatever Slack puts in the reply bar. Deleted replies may leave the last-reply time stale until Slack refreshes the bar.
+- **Messages are not content-filtered.** Every pinned message in the configured channel is decorated, including pinned announcements that aren't review requests.
+- **Browser only.** Time is measured against your computer's clock.
+- **Threads side panel is not decorated.** Only the main list and the Pins tab are.
+
+## Manual test checklist
+
+To test in a different channel, set `channelId` or `channelName` to it. Turn `debug` on if something looks wrong.
+
+**Setup**
+- [ ] Script is enabled in Tampermonkey and Slack is loaded at `app.slack.com`.
+
+**Pinning and unpinning**
+- [ ] A pinned message shows both badges under its reply bar.
+- [ ] An unpinned message has no badges.
+- [ ] Pin a message: badges appear within about a second, without refreshing.
+- [ ] Unpin it: badges disappear within about a second.
+- [ ] No message ever shows two badge rows.
+
+**Counter values**
+- [ ] A message posted within the last hour shows "Posted: Today", and one posted earlier today shows "Posted: Today at 9:40 AM" (the time matches Slack's hover time).
+- [ ] A message with no replies shows "No replies for N days" ("No replies today" or "No replies since yesterday" for the first two days), coloured by its age.
+- [ ] A message with replies shows "Last reply: …" matching the newest reply's time in the thread.
+- [ ] Colours: 0–2 days green, 3–6 amber, 7 or more red.
+- [ ] Posted badge stays neutral grey.
+- [ ] Anything from today or yesterday that is more than an hour old shows its clock time, such as "at 2:15 PM", matching the time Slack shows on hover. Under an hour, and anything older than yesterday, shows no clock time. Noon reads "12:xx PM" and midnight reads "12:xx AM".
+- [ ] A reply from 11:59 pm yesterday reads "Last reply: N minutes ago" for its first hour, then "Last reply: Yesterday at 11:59 PM". A reply from 12:01 am today reads "Last reply: Today at 12:01 AM" late in the evening. Two days back reads "2 days ago" with no clock time.
+- [ ] A pinned message with replies whose reply bar has no `data-ts` shows a white "Not seen yet" pill with an explanatory tooltip, not a coloured one.
+
+**New replies**
+- [ ] Reply to a pinned, unreplied message: "No replies" changes to "Last reply: just now" in green, without refreshing.
+- [ ] Reply to a pinned message that had been red: the badge turns green.
+
+**Navigation**
+- [ ] Switch to another channel: no badges appear there.
+- [ ] Switch back to the configured channel: badges return, without a page refresh.
+- [ ] Use the browser back and forward buttons and the channel switcher (Ctrl+K): same behaviour.
+- [ ] Open the **Pins** tab: pinned messages show only the posted badge, with no reply badge.
+- [ ] Open a thread in the side panel: the script causes no errors or visible change.
+
+**Scrolling**
+- [ ] Scroll up and down through a long history: badges appear as pinned messages render, with no duplicates or flicker.
+- [ ] Jump to an old pinned message from the Pins tab: its badge appears.
+
+**Themes**
+- [ ] Switch Slack between light and dark under Preferences, then Themes: badge text is readable and the tints are visible in both.
+
+**Page refresh**
+- [ ] Reload the page while in the configured channel: badges reappear after the channel loads.
+- [ ] Reload while in another channel and then switch: badges still appear.
+
+**Time passing**
+- [ ] Leave the tab open across midnight or past the refresh interval: values update without a reload.
+
+**Performance and safety**
+- [ ] With `debug` on, the console shows one `processed:` line per burst of activity, not a continuous stream.
+- [ ] The browser's network tab shows no requests from the script.
