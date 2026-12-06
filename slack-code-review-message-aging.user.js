@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.6.3
+// @version      1.7.0
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -196,7 +196,11 @@
     }
     return Math.max(1, n);
   }
-  const plural = (n) => `${n} day${n === 1 ? '' : 's'}`;
+  // "N days", or "N working days" when a skipped weekend or public holiday sits inside the span, so the
+  // number is smaller than the calendar days that have passed.
+  const calendarDays = (tsSeconds) => Math.round(
+    (startOfDay(new Date()) - startOfDay(new Date(tsSeconds * 1000))) / 86400000);
+  const plural = (n, tsSeconds) => `${n} ${tsSeconds !== undefined && calendarDays(tsSeconds) > n ? 'working day' : 'day'}${n === 1 ? '' : 's'}`;
   // True when the event was on the calendar day before today.
   function isCalendarYesterday(tsSeconds) {
     const yesterday = startOfDay(new Date());
@@ -210,7 +214,7 @@
   const weekdayName = (tsSeconds) => new Date(tsSeconds * 1000).toLocaleDateString('en-AU', { weekday: 'long' });
   const previousDayLabel = (tsSeconds, lower = false) => (isCalendarYesterday(tsSeconds)
     ? (lower ? 'yesterday' : 'Yesterday') : weekdayName(tsSeconds));
-  const daysAgo = (n, tsSeconds) => (n === 1 ? previousDayLabel(tsSeconds) : `${plural(n)} ago`);
+  const daysAgo = (n, tsSeconds) => (n === 1 ? previousDayLabel(tsSeconds) : `${plural(n, tsSeconds)} ago`);
   // "12 minutes ago" / "just now" within the last hour (even across midnight), otherwise "Today"
   // (withTime adds the clock time).
   function recentOrToday(tsSeconds) {
@@ -290,7 +294,7 @@
       return {
         postedText,
         postedTone,
-        replyText: posted === 0 ? 'No replies today' : posted === 1 ? `No replies since ${previousDayLabel(postedTs, true)}` : `No replies for ${plural(posted)}`,
+        replyText: posted === 0 ? 'No replies today' : posted === 1 ? `No replies since ${previousDayLabel(postedTs, true)}` : `No replies for ${plural(posted, postedTs)}`,
         tone: colourFor(posted),
       };
     }
