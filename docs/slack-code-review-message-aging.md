@@ -5,13 +5,13 @@ Script: [`slack-code-review-message-aging.user.js`](../slack-code-review-message
 A Tampermonkey userscript that shows how long pinned messages in a Slack channel of your choice have been waiting. It adds two compact badges under each pinned message (the Pins tab shows only the Posted badge):
 
 ```
-Posted: 12 days ago | Last reply: Friday at 4:05 PM
-Posted: 12 days ago | No replies for 12 days
+Posted: 12 working days ago | Last reply: Friday at 4:05 PM
+Posted: 12 working days ago | No replies for 12 working days
 Posted: Today       | Not seen yet
 ```
 
 - Both pills are coloured on the same scale: green for 0–1 days, amber for 2–3 days, red for 4 or more. **Posted** is coloured by how long ago the message was posted, and **Last reply** (or **No replies for N days**) by how long ago the last reply was (or, with no replies, the posted age).
-- Day counts are working days in your local time: weekends and Queensland public holidays are not counted (see "Working days" below). "Today" means since midnight. "Yesterday" means the previous day, and when a weekend or public holiday sits in between, the previous working day is shown by its weekday name instead. A message posted on Friday reads "Friday" on Monday, then "2 days ago" on Tuesday and so on. A last reply in the past hour shows how long ago it was, for example "Last reply: 12 minutes ago" or "Last reply: just now". Anything from today, or from the previous working day (which reads "Yesterday" or its weekday name), that is more than an hour old shows its local clock time as h:mm AM/PM instead, for example "Last reply: Today at 2:15 PM", "Posted: Yesterday at 9:40 AM" or "Last reply: Friday at 4:05 PM" on a Monday. Anything older shows days only. When a weekend or public holiday sits inside the span, the unit reads "working days" instead, for example "Posted: 2 working days ago" on a Tuesday for a Friday post, or "No replies for 3 working days".
+- Day counts are working days in your local time: weekends and Queensland public holidays are not counted (see "Working days" below). "Today" means since midnight. "Yesterday" means the previous day, and when a weekend or public holiday sits in between, the previous working day is shown by its weekday name instead. A message posted on Friday reads "Friday" on Monday, then "2 working days ago" on Tuesday and so on. A last reply in the past hour shows how long ago it was, for example "Last reply: 12 minutes ago" or "Last reply: just now". Anything from today, or from the previous working day (which reads "Yesterday" or its weekday name), that is more than an hour old shows its local clock time as h:mm AM/PM instead, for example "Last reply: Today at 2:15 PM", "Posted: Yesterday at 9:40 AM" or "Last reply: Friday at 4:05 PM" on a Monday. Anything older shows days only. When a weekend or public holiday sits inside the span, the unit reads "working days" instead, for example "Posted: 2 working days ago" on a Tuesday for a Friday post, or "No replies for 3 working days".
 - Only pinned messages are decorated. Unpinning removes the badges and pinning adds them.
 
 It runs entirely in your browser. It needs no Slack API token, OAuth or Slack app, and it sends nothing anywhere. It only reads timestamps from the page Slack has already rendered.
@@ -134,7 +134,8 @@ To test in a different channel, open it and choose **Set this channel**. Turn `d
 - [ ] A message posted on a Saturday and seen on Monday reads "Saturday", not "Today".
 - [ ] With `skipWeekends` and `skipQueenslandHolidays` set to `false`, a Friday post reads "3 days ago" on Monday.
 - [ ] A Friday post reads "2 working days ago" on Tuesday and "3 working days ago" on Wednesday. "2 days ago" is only used when no weekend or holiday is in between (a Monday post on Wednesday).
-- [ ] A reply from 11:59 pm the previous calendar day reads "Last reply: N minutes ago" for its first hour, then "Last reply: Yesterday at 11:59 PM". A reply from 11:59 pm on a Friday reads "Last reply: Friday at 11:59 PM" on Monday morning. A reply from 12:01 am today reads "Last reply: Today at 12:01 AM" late in the evening. Two working days back reads "2 days ago" with no clock time.
+- [ ] A Sunday post reads "Sunday at 10:00 AM" on Tuesday (Sunday is not counted, so the age is 1 and Sunday is not calendar yesterday), not "2 days ago".
+- [ ] A reply from 11:59 pm the previous calendar day reads "Last reply: N minutes ago" for its first hour, then "Last reply: Yesterday at 11:59 PM". A reply from 11:59 pm on a Friday reads "Last reply: Friday at 11:59 PM" on Monday morning. A reply from 12:01 am today reads "Last reply: Today at 12:01 AM" late in the evening. Two working days back reads "2 days ago" (or "2 working days ago" when a weekend or holiday is in between) with no clock time.
 - [ ] A pinned message with replies whose reply bar has no `data-ts` shows a white "Not seen yet" pill with an explanatory tooltip, not a coloured one.
 
 **New replies**
