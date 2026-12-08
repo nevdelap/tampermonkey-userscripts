@@ -100,7 +100,7 @@ A `MutationObserver` on the page body triggers a debounced pass. The observer is
 - **Messages are not content-filtered.** Every pinned message in the configured channel is decorated, including pinned announcements that aren't review requests.
 - **Browser only.** Time is measured against your computer's clock and time zone.
 - **Holidays follow the current Queensland rules.** If the Holidays Act changes how a holiday is observed, the script needs updating.
-- **Threads side panel is not decorated.** Only the main list and the Pins tab are.
+- **The open thread panel is decorated, but untested.** The pinned root message there gets the badges, found inside `threads_flexpane`. The Last reply is the newest reply rendered in the panel, and if none is rendered only Posted shows. If it does not appear, set `debug: true` and check the console.
 
 ## Manual test checklist
 
@@ -152,6 +152,7 @@ To test in a different channel, open it and choose **Set this channel**. Turn `d
 **Scrolling**
 - [ ] Scroll up and down through a long history: badges appear as pinned messages render, with no duplicates or flicker.
 - [ ] Jump to an old pinned message from the Pins tab: its badge appears.
+- [ ] Open a pinned message's thread in the side panel: its root shows Posted and Last reply badges.
 
 **Themes**
 - [ ] Switch Slack between light and dark under Preferences, then Themes: badge text is readable and the tints are visible in both.

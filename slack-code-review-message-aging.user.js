@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.7.0
+// @version      1.8.1
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -376,6 +376,37 @@
     return count;
   }
 
+  // Open thread panel (`threads_flexpane`): it shows the pinned root message as a message container
+  // with the replies below it as further containers (no reply bar). The last reply is the newest
+  // container in the panel, so the search never leaves the panel and cannot pick up main-list
+  // messages or Pins tab items. If no replies are rendered, only the Posted pill is shown.
+  function processThreadPane() {
+    let count = 0;
+    document.querySelectorAll('[data-qa="threads_flexpane"]').forEach((panel) => {
+      const all = panel.querySelectorAll('[data-qa="message_container"][data-msg-ts]');
+      all.forEach((container) => {
+        const host = container.querySelector('[data-qa="message_content"]');
+        if (!host) return;
+        const ts = container.getAttribute('data-msg-ts');
+        const pinned = container.getAttribute('data-qa-label') === 'pinned'
+          && container.getAttribute('data-qa-placeholder') !== 'true';
+        if (!pinned) {
+          host.querySelectorAll(`:scope > .${BADGE_CLASS}`).forEach((el) => el.remove());
+          return;
+        }
+        const rootTs = parseFloat(ts);
+        let lastReplyTs = null;
+        all.forEach((o) => {
+          const t = parseFloat(o.getAttribute('data-msg-ts'));
+          if (t > rootTs && (lastReplyTs === null || t > lastReplyTs)) lastReplyTs = t;
+        });
+        upsertBadge(host, `thread:${ts}`, rootTs, lastReplyTs === null ? null : { hasReplies: true, lastReplyTs });
+        count++;
+      });
+    });
+    return count;
+  }
+
   // Pins tab: items are virtual-list items keyed by message ts, with no reply bar. Only the
   // posted age is shown, because reply data from elsewhere would go stale while the tab is open.
   function processPinsTab() {
@@ -410,7 +441,8 @@
         injectStyle();
         const a = processMainList();
         const b = processPinsTab();
-        log(`processed: ${a} pinned in list, ${b} in Pins tab`);
+        const c = processThreadPane();
+        log(`processed: ${a} pinned in list, ${b} in Pins tab, ${c} in thread pane`);
       }
     } catch (err) {
       console.error('[pinned-message-counters]', err);
