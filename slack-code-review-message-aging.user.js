@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.8.1
+// @version      1.8.2
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -413,11 +413,13 @@
     let count = 0;
     document.querySelectorAll('[data-qa="virtual-list-item"][data-item-key]').forEach((item) => {
       const key = item.getAttribute('data-item-key');
-      if (!/^\d+\.\d+$/.test(key)) return;
+      // Newer pins are keyed by the bare ts, older ones by "<channelId>-<ts>".
+      const m = key.match(/^(?:[A-Z0-9]+-)?(\d+\.\d+)$/);
+      if (!m) return;
       if (item.querySelector('[data-qa="message_container"]')) return; // main list handled elsewhere
       const host = item.querySelector('[data-qa="message_content"]');
       if (!host) return;
-      upsertBadge(host, `pin:${key}`, parseFloat(key), null);
+      upsertBadge(host, `pin:${m[1]}`, parseFloat(m[1]), null);
       count++;
     });
     return count;

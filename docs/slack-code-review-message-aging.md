@@ -85,7 +85,7 @@ All data comes from stable `data-*` attributes in Slack's rendered DOM, not gene
 | Has replies | presence of `[data-qa="reply_bar"]` |
 | Latest reply time | `data-ts` on `[data-qa="reply_bar_hover_last_reply"]` |
 | Channel (when no `channelId`) | the page title, `<channel-name> (Channel) - …`, ignoring Slack's leading `*` (unread) or `!` (mention) |
-| Pins tab items | `[data-qa="virtual-list-item"][data-item-key=<ts>]` |
+| Pins tab items | `[data-qa="virtual-list-item"][data-item-key=<ts>]`, or `<channelId>-<ts>` for older pins |
 
 A `MutationObserver` on the page body triggers a debounced pass. The observer is disconnected while the script writes its own badges, so it can't trigger itself, and each message has at most one badge. Slack's virtualised list recycles rows, so every pass recomputes from the row currently on screen.
 
