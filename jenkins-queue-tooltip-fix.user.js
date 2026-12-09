@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Jenkins Queue Tooltip Fix
 // @namespace    https://github.com/nevdelap
-// @version      5.0
+// @version      5.0.1
 // @description  Un-clip and reformat the Gerrit build-parameter tooltip on Jenkins queue items
-// @include      https://build.dev.*/*
+// @match        https://*/*
 // @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/jenkins-queue-tooltip-fix.user.js
 // @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/jenkins-queue-tooltip-fix.user.js
 // @grant        GM_addStyle
@@ -12,6 +12,9 @@
 
 (function () {
   'use strict';
+  // The header matches every https page, because Tampermonkey cannot match a host by wildcard.
+  // Only act on the right host, so no host name has to be written in the repo.
+  if (!/^build\.dev\./.test(location.hostname)) return;
 
   function parseParams(raw) {
     const map = {};

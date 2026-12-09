@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Gerrit Review Checkbox Toggle
 // @namespace    http://tampermonkey.net/
-// @version      1.9
+// @version      1.9.1
 // @description  Press \ to toggle the "Mark as reviewed" checkbox on Gerrit diff pages
 // @author       You
-// @include      https://gerrit.*/*
+// @match        https://*/*
 // @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-review-checkbox-toggle.user.js
 // @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-review-checkbox-toggle.user.js
 // @grant        none
@@ -12,6 +12,9 @@
 
 (function () {
   'use strict';
+  // The header matches every https page, because Tampermonkey cannot match a host by wildcard.
+  // Only act on the right host, so no host name has to be written in the repo.
+  if (!/^gerrit\./.test(location.hostname)) return;
 
   function searchShadowRoot(root) {
     for (const el of root.querySelectorAll('*')) {

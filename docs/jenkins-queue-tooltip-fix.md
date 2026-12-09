@@ -4,7 +4,7 @@ Script: [`jenkins-queue-tooltip-fix.user.js`](../jenkins-queue-tooltip-fix.user.
 
 Fixes the tooltips on the Jenkins build queue and build list, where they were clipped, hard to read, and full of raw build parameters. The tooltip now shows the Gerrit change subject in a readable box.
 
-- **Runs on:** hosts matching `https://build.dev.*/*` (`@include`). If your Jenkins has a different address, add its address under **User matches** (see the [README](../README.md#point-a-script-at-your-site)).
+- **Runs on:** hosts whose name starts with `build.dev.` (the header matches every https page and the script exits on other hosts). If your Jenkins has a different address, change the host check near the top of the script (see the [README](../README.md#point-a-script-at-your-site)).
 - **Needs:** Tampermonkey (it uses `GM_addStyle`). Nothing is sent anywhere.
 
 ## Installation

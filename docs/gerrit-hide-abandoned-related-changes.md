@@ -4,7 +4,7 @@ Script: [`gerrit-hide-abandoned-related-changes.user.js`](../gerrit-hide-abandon
 
 Hides abandoned changes in the "Related changes" chain on a Gerrit change page, so the list shows only changes that are still live.
 
-- **Runs on:** any host starting `gerrit.` (`@include https://gerrit.*/*`). If your Gerrit has a different name, add its address under **User matches** (see the [README](../README.md#point-a-script-at-your-site)).
+- **Runs on:** any host starting `gerrit.` (the header matches every https page and the script exits unless the host name starts with `gerrit.`). If your Gerrit has a different name, change the host check near the top of the script (see the [README](../README.md#point-a-script-at-your-site)).
 - **Needs:** Tampermonkey. No `@grant` permissions, and nothing is sent anywhere.
 
 ## Installation

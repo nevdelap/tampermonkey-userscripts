@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Gerrit Hide Abandoned Related Changes
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.0.1
 // @description  Hide Abandoned changes in the Gerrit relation chain
 // @author       You
-// @include      https://gerrit.*/*
+// @match        https://*/*
 // @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-hide-abandoned-related-changes.user.js
 // @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-hide-abandoned-related-changes.user.js
 // @grant        none
@@ -12,6 +12,9 @@
 
 (function () {
   'use strict';
+  // The header matches every https page, because Tampermonkey cannot match a host by wildcard.
+  // Only act on the right host, so no host name has to be written in the repo.
+  if (!/^gerrit\./.test(location.hostname)) return;
 
   function findRelatedChanges(root, found) {
     for (const el of root.querySelectorAll('*')) {

@@ -24,13 +24,15 @@ Each script's docs page lists anything specific to it, such as its configuration
 
 ### Point a script at your site
 
-To keep site-specific details out of the repository, the Gerrit and Jenkins scripts match hosts by naming convention rather than by full address: the Gerrit scripts run on any host starting `gerrit.`, and the Jenkins script on hosts matching `https://build.dev.*/*`. If your site has a different address, or you want to be stricter, tell Tampermonkey where to run the script:
+To keep site-specific details out of the repository, the Gerrit and Jenkins scripts do not name your hosts. Their header matches every https page (`@match https://*/*`), because Tampermonkey cannot match a host by wildcard, and the first line of the script exits unless the host name fits a naming convention: `gerrit.` for the Gerrit scripts and `build.dev.` for the Jenkins script. If your site is named differently, edit that line near the top of the script, for example:
 
-1. Open the script in the Tampermonkey dashboard and go to its **Settings** tab.
-2. Under **User matches**, add your site's address, for example `https://ci.mycompany.example/*`.
-3. Save, and reload the site.
+```js
+if (!/^ci\.mycompany\.example$/.test(location.hostname)) return;
+```
 
-These entries stay in your browser and are kept when the script is updated. The Slack script runs on `app.slack.com`, so it needs no address.
+Edits in the Tampermonkey editor are lost when the script updates itself, so redo the edit after an update, or turn off updates for that script. Tampermonkey's **User matches** setting cannot widen the match here, because the header already matches every https page and the host check is what filters.
+
+The Slack script runs on `app.slack.com`, so it needs no address.
 
 **Quick install:** every script has `@downloadURL` set, so you can instead open its raw file on GitHub and click **Install** in Tampermonkey.
 

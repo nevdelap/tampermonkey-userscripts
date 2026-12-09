@@ -4,7 +4,7 @@ Script: [`gerrit-render-right-side-html.user.js`](../gerrit-render-right-side-ht
 
 Adds a **Render HTML** button to Gerrit file views of `.html` and `.htm` files. Clicking it opens the proposed (right-hand) side of the diff as a rendered page in a new tab, so you can see what the HTML looks like instead of reading its source.
 
-- **Runs on:** any host starting `gerrit.` (`@include https://gerrit.*/*`), at `document-start`. If your Gerrit has a different name, add its address under **User matches** (see the [README](../README.md#point-a-script-at-your-site)).
+- **Runs on:** any host starting `gerrit.` (the header matches every https page and the script exits unless the host name starts with `gerrit.`), at `document-start`. If your Gerrit has a different name, change the host check near the top of the script (see the [README](../README.md#point-a-script-at-your-site)).
 - **Needs:** Tampermonkey. No `@grant` permissions, and nothing is sent anywhere.
 
 ## Installation

@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Gerrit Render right-side HTML
 // @namespace    https://github.com/nevdelap
-// @version      1.12.0
+// @version      1.12.2
 // @description  Render the right-hand side of a Gerrit HTML diff in a new tab
-// @include      https://gerrit.*/*
+// @match        https://*/*
 // @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-render-right-side-html.user.js
 // @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-render-right-side-html.user.js
 // @grant        none
@@ -12,6 +12,9 @@
 
 (() => {
     'use strict';
+    // The header matches every https page, because Tampermonkey cannot match a host by wildcard.
+    // Only act on the right host, so no host name has to be written in the repo.
+    if (!/^gerrit\./.test(location.hostname)) return;
 
     const BUTTON_ID = 'tm-render-gerrit-html';
     const STYLE_ID = `${BUTTON_ID}-styles`;
