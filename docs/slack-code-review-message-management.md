@@ -1,0 +1,99 @@
+# Slack code review message management
+
+Script: [`slack-code-review-message-management.user.js`](../slack-code-review-message-management.user.js)
+
+A Tampermonkey userscript that adds a **Complete** button under each pinned message in a Slack channel of your choice (for example `#my-channel`). One click does three things to that message:
+
+1. Replaces each `🤪` (`:zany_face:`) or `:waiting-for-review:` emoji in the message text with **Merged.** followed by `:thin-tick:`.
+2. Adds a `:tickdone:` reaction.
+3. Unpins it.
+
+The button appears in the channel's message list, the Pins tab and the thread panel. It sits alongside the badges from [Slack pinned message aging counters](slack-code-review-message-aging.md), and the two scripts work independently.
+
+On **unpinned** messages in the channel list that contain a Gerrit or GitHub link, a **In Review** button does the reverse: it turns any **Merged.** `:thin-tick:` back into `:waiting-for-review:` (a message is never both), adds `:waiting-for-review:` after every Gerrit or GitHub link that does not already have a waiting emoji (`:waiting-for-review:` or `🤪`) right after it, removes your `:tickdone:` reaction if it has one, then pins the message. Gerrit hosts are matched as `gerrit.*` and GitHub as `github.com`; change `reviewLinkHosts` for other hosts. It is not shown in threads or the Pins tab.
+
+## Installation
+
+Follow the general steps in the [README](../README.md#installation), using `slack-code-review-message-management.user.js`. Then open the channel in Slack in the browser, click the Tampermonkey icon and choose **Set this channel** under this script. The channel is stored separately for each script, so set it here as well as in the aging script.
+
+The desktop Slack app is not supported, because it can't run userscripts.
+
+## Configuration
+
+Edits to `CONFIG` are lost when the script updates, so prefer **Set this channel** for the channel.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `channelName`, `workspaceId`, `channelId` | `''` | As in the aging script. |
+| `waitingEmojiNames` | `['waiting-for-review', 'zany_face']` | Emoji names (without colons) to replace. |
+| `waitingUnicode` | `['🤪']` | Literal unicode characters to replace. |
+| `replacementText` | `'Merged.'` | Bold text put where each waiting emoji was (a space and the emoji follow). |
+| `replacementEmoji` | `'thin-tick'` | Emoji put after that text. |
+| `doneReaction` | `'tickdone'` | Reaction added to the message. |
+| `maxAgeDays` | `14` | Only messages posted in the last this-many days get buttons. Older ones, pinned or not, are ignored. |
+| `buttonLabel` | `'Complete'` | Text on the button. |
+| `pinButtonLabel` | `'In Review'` | Text on the pin button. |
+| `reviewLinkHosts` | `[/^github\.com$/i, /^gerrit\./i]` | Link host patterns that get the waiting emoji. |
+| `waitingEmoji` | `'waiting-for-review'` | Emoji added after review links. |
+| `confirmFirst` | `false` | Ask for confirmation before acting. |
+| `debug` | `false` | Logs to the browser console with the prefix `[pinned-message-merged]`. |
+
+Author lookup failures are always logged to the console with the prefix `[pinned-message-merged]`.
+
+## How it works
+
+- **Finding messages:** the same `data-*` attributes as the aging script (`data-qa-label="pinned"` and `data-msg-ts` on message containers, `data-item-key` in the Pins tab). The channel ID comes from the page URL.
+- **Making the change:** Slack has no page control for editing a message from a script, so the script calls Slack's web API (`conversations.history`, `chat.update`, `reactions.add`, `pins.remove`) from the Slack page through Tampermonkey's request function (`GM_xmlhttpRequest`, allowed to reach `slack.com` only, which avoids the browser blocking a direct call), using the session token the web client keeps in `localStorage` (`localConfig_v2`) and your `d` cookie. This is your own logged-in session, and nothing is sent to any other host. There is no Slack app or OAuth token.
+- **Editing the text:** it edits the message's rich text blocks in place, so links, formatting and mentions are kept, and sets the plain text to match. If the message has no waiting emoji, the text is not touched.
+- **Order and failure:** edit, then react, then unpin. If a step fails, an alert says so and the message stays pinned, so you can click the button again. Repeating is safe: an existing reaction is accepted, and an already-removed pin is accepted.
+
+## Limitations
+
+- Buttons only show on your own messages from the last `maxAgeDays` (14) days, because Slack only lets you edit your own messages and older ones are not of interest. The script loads the authors of that whole window with one `conversations.history` call (a few at most for a busy channel, 200 messages each), plus `auth.test` for your user ID, and remembers them per channel, so buttons appear shortly after the page loads. A message newer than the last load triggers one reload. Messages it cannot load (for example thread replies) get no button. If the lookup fails (for example a passing network or rate-limit error), a warning is logged and it tries again after 30 seconds, so buttons come back without a page reload.
+- It relies on Slack's undocumented session storage layout and on the web API accepting the client token. If Slack changes either, the button shows an alert with the error.
+- Only root messages are handled, not pinned thread replies.
+- The emoji `thin-tick` and `tickdone` must exist in the workspace.
+- Slack marks the edited message "(edited)".
+
+## Manual test checklist
+
+1. Set the channel, reload, and check each pinned message in the channel has a **Complete** button, and unpinned messages do not.
+2. Pin a test message containing `:waiting-for-review:` and `🤪`, click **Complete**, and check both became `Merged. ✔`, the `:tickdone:` reaction is there and the pin is gone.
+3. Repeat on a message with a link and bold text, and check the formatting is kept.
+4. Click it on a pinned message with no waiting emoji: only the reaction and unpin should happen.
+5. Check that messages from other people, pinned or not, have no button.
+6. Check the button also appears in the Pins tab and in the thread panel.
+7. With the aging script on as well, check the badges and button both show and nothing flickers.
+
+## One of each
+
+- A message never has more than one button row. The script keeps the first correct one and removes any others, found at any depth, and a second copy of the script uses the same marker, so it cannot add another. If you installed the script under an earlier name, delete the old copy in Tampermonkey: Tampermonkey treats a renamed script as a new one, and both copies would act on every click.
+- A second click while an action is running is ignored.
+- The edits never put a second `Merged. :thin-tick:` or `:waiting-for-review:` next to one that is already there.
+
+## One Merged per message, and the subject line
+
+- **Complete** leaves exactly one **Merged.** `:thin-tick:` in a message. The first waiting emoji becomes it. Every other waiting emoji, and any extra **Merged.** `:thin-tick:` already there, is removed.
+- **In Review** also checks the first line of the message, which should be a list of people (mentions) followed by a subject, for example `@alice @bob: Fix the load job`. Any part of the subject that is not bold is made bold. The people and a separator such as `:` or `,` are left alone, and only the first line is touched. If the first line has no mention, nothing is bolded, because there is nothing to tell the subject from.
+
+## Review level
+
+On one of your own pinned (in review) messages, click a waiting emoji to cycle the level of review expected:
+
+| Shown | Meaning |
+| --- | --- |
+| `:waiting-for-review:` | A normal review. |
+| `:waiting-for-review::waiting-for-review:` | A more thorough review. |
+| `🤪` | A sanity check. |
+
+Each click moves to the next one and wraps from `🤪` back to one. When a message has a waiting emoji after each of several links, each group is cycled on its own: the group you click. The pointer turns into a hand over the emoji only on messages where this works. Clicks on the emoji in the reactions bar are ignored.
+
+While the change is going through, the emoji you clicked pulse and the pointer shows a busy cursor, until Slack redraws the message, or at most about 3 seconds after the change was accepted (it always stops when it fails, and an alert appears). The change takes two calls to Slack, to read the message and then to edit it, plus the time Slack takes to redraw.
+
+It finds the emoji on the page through the `data-stringify-emoji` attribute Slack puts on them, and counts groups in reading order to know which one you clicked. If a click does nothing, turn on `debug` and look for `cycle` lines in the console.
+
+## Where the buttons sit
+
+When the aging counters script's badges (Posted, Last reply) are on the message, the button sits at the right end of that row, so it takes no extra line. Otherwise, when a message has reactions, the button sits just to the right of Slack's add reaction button at the end of the reactions bar. A message with no reactions has no reactions bar, so the button goes at the end of the message instead. The reactions bar is found through `data-qa="add_reaction_button"` or the `c-reaction_add` class; the hover toolbar's own add reaction button is ignored. With `debug` on, the console says which place each button went.
+
+If the group you click does not match the message as Slack holds it (a different count of groups, or a different level), nothing is changed and an alert says so; reloading Slack fixes it. Two emoji in a row count as one group when no text, not even a space, is rendered between them, whatever elements Slack wraps them in.

@@ -7,6 +7,7 @@ A collection of Tampermonkey userscripts. Each script is a single `*.user.js` fi
 | Script | Site | What it does | Docs |
 | --- | --- | --- | --- |
 | [`slack-code-review-message-aging.user.js`](slack-code-review-message-aging.user.js) | Slack | Shows how long pinned messages in a configured Slack channel have been waiting for a reply. | [docs](docs/slack-code-review-message-aging.md) |
+| [`slack-code-review-message-management.user.js`](slack-code-review-message-management.user.js) | Slack | Adds Complete (swaps the waiting emoji for "Merged.", reacts, unpins) and In Review (pins, adds the waiting emoji after Gerrit and GitHub links) buttons to messages in a configured channel. | [docs](docs/slack-code-review-message-management.md) |
 | [`gerrit-hide-abandoned-related-changes.user.js`](gerrit-hide-abandoned-related-changes.user.js) | Gerrit | Hides abandoned changes in the related-changes chain. | [docs](docs/gerrit-hide-abandoned-related-changes.md) |
 | [`gerrit-render-right-side-html.user.js`](gerrit-render-right-side-html.user.js) | Gerrit | Adds a button that renders the proposed side of an HTML diff in a new tab. | [docs](docs/gerrit-render-right-side-html.md) |
 | [`gerrit-review-checkbox-toggle.user.js`](gerrit-review-checkbox-toggle.user.js) | Gerrit | Press `\` to toggle "Mark as reviewed" on a diff page. | [docs](docs/gerrit-review-checkbox-toggle.md) |
