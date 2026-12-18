@@ -32,6 +32,7 @@ Edits to `CONFIG` are lost when the script updates, so prefer **Set this channel
 | `doneReaction` | `'tickdone'` | Reaction added to the message. |
 | `maxAgeDays` | `14` | Only messages posted in the last this-many days get buttons. Older ones, pinned or not, are ignored. |
 | `buttonLabel` | `'Complete'` | Text on the button. |
+| `linkReviewLabel` | `'Review'` | Text on the per-link button that puts a merged link back in review (`Review 167747`). |
 | `pinButtonLabel` | `'In Review'` | Text on the pin button. |
 | `reviewLinkHosts` | `[/^github\.com$/i, /^gerrit\./i]` | Link host patterns that get the waiting emoji. |
 | `waitingEmoji` | `'waiting-for-review'` | Emoji added after review links. |
@@ -58,12 +59,13 @@ Author lookup failures are always logged to the console with the prefix `[pinned
 ## Manual test checklist
 
 1. Set the channel, reload, and check each pinned message in the channel has a **Complete** button, and unpinned messages do not.
-2. Pin a test message containing `:waiting-for-review:` and `🤪`, click **Complete**, and check both became `Merged. ✔`, the `:tickdone:` reaction is there and the pin is gone.
-3. Repeat on a message with a link and bold text, and check the formatting is kept.
-4. Click it on a pinned message with no waiting emoji: only the reaction and unpin should happen.
-5. Check that messages from other people, pinned or not, have no button.
-6. Check the button also appears in the Pins tab and in the thread panel.
-7. With the aging script on as well, check the badges and button both show and nothing flickers.
+2. Pin a test message with two Gerrit links, each followed by `:waiting-for-review:`. Check the buttons are **Complete** buttons showing each change number, and **Complete all**. Click the second one: only the second link gets `Merged. ✔`, the message stays pinned, and the buttons become a **Complete** and a **Review** for the changes. Click the **Review** button: the waiting emoji is back. Complete both one at a time: after the last, the reaction is added and the pin is gone.
+3. Pin a test message containing `:waiting-for-review:` and `🤪`, click **Complete**, and check both became `Merged. ✔`, the `:tickdone:` reaction is there and the pin is gone.
+4. Repeat on a message with a link and bold text, and check the formatting is kept.
+5. Click it on a pinned message with no waiting emoji: only the reaction and unpin should happen.
+6. Check that messages from other people, pinned or not, have no button.
+7. Check the button also appears in the Pins tab and in the thread panel.
+8. With the aging script on as well, check the badges and button both show and nothing flickers.
 
 ## One of each
 
@@ -71,9 +73,17 @@ Author lookup failures are always logged to the console with the prefix `[pinned
 - A second click while an action is running is ignored.
 - The edits never put a second `Merged. :thin-tick:` or `:waiting-for-review:` next to one that is already there.
 
-## One Merged per message, and the subject line
+## Completing one link at a time
 
-- **Complete** leaves exactly one **Merged.** `:thin-tick:` in a message. The first waiting emoji becomes it. Every other waiting emoji, and any extra **Merged.** `:thin-tick:` already there, is removed.
+When a pinned message has two or more Gerrit or GitHub links, each link gets its own button. A link that is waiting has **Complete 167746**, **Complete 167747** and so on: it turns only the waiting emoji right after that link into **Merged.** `:thin-tick:`, and the message stays pinned. A link that is merged has **Review 167746** and so on, which put the waiting emoji back for that link only. The number is the Gerrit change number or the GitHub pull request number from the link; if none can be read from the URL, it is the link's place among the message's links. **Complete all** (shown while two or more links are waiting) does everything at once.
+
+When the last waiting emoji is merged one link at a time, the `:tickdone:` reaction is added and the message is unpinned, as **Complete all** does. If every link is merged but the message is still pinned, a plain **Complete** finishes it. With one link in the message there is just **Complete**.
+
+If the links in the message no longer match the buttons (the message was edited), nothing is changed and an alert says to reload Slack.
+
+## One Merged per link, and the subject line
+
+- **Complete** turns every waiting emoji into its own **Merged.** `:thin-tick:`, so each Gerrit or GitHub link ends up with one. A run with nothing between (two waiting emoji in a row, or a repeated **Merged.** `:thin-tick:`) becomes a single one.
 - **In Review** also checks the first line of the message, which should be a list of people (mentions) followed by a subject, for example `@alice @bob: Fix the load job`. Any part of the subject that is not bold is made bold. The people and a separator such as `:` or `,` are left alone, and only the first line is touched. If the first line has no mention, nothing is bolded, because there is nothing to tell the subject from.
 
 ## Review level

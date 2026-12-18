@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack code review message management
 // @namespace    https://github.com/nevdelap
-// @version      1.1.14
+// @version      1.2.2
 // @description  Adds "Complete" to your pinned messages in a configured channel (unpins, one bold "Merged. :thin-tick:", adds :tickdone:) and "In Review" to your unpinned messages with Gerrit or GitHub links (pins, bolds the subject line, adds :waiting-for-review: after the links, removes :tickdone:).
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -47,6 +47,8 @@
     // other scripts in this repository.
     reviewLinkHosts: [/^github\.com$/i, /^gerrit\./i],
     pinButtonLabel: 'In Review',
+    // Beside a link that was completed on its own: puts the waiting emoji back for that link ("Review 2").
+    linkReviewLabel: 'Review',
     waitingEmoji: 'waiting-for-review',
 
     // Only messages posted in the last this-many days get buttons.
@@ -143,6 +145,8 @@
       .${ACTIONS_CLASS} button:focus-visible { outline: 2px solid #1d9bd1; outline-offset: 1px; }
       .${ACTIONS_CLASS}[data-kind="merged"] button { background: #007a5a; border-color: #007a5a; color: #fff; }
       .${ACTIONS_CLASS}[data-kind="merged"] button:hover { background: #148567; }
+      .${ACTIONS_CLASS}[data-kind="merged"] button[data-action="review"] { background: rgba(128,128,128,.14); border-color: rgba(128,128,128,.7); color: inherit; }
+      .${ACTIONS_CLASS}[data-kind="merged"] button[data-action="review"]:hover { background: rgba(128,128,128,.3); }
       .${ACTIONS_CLASS} button:disabled { cursor: default; opacity: .6; box-shadow: none; transform: none; }
       .${BUSY_CLASS} { cursor: progress !important; animation: pmm-pulse .7s ease-in-out infinite alternate; }
       @keyframes pmm-pulse { from { opacity: .2; } to { opacity: .7; } }
@@ -231,9 +235,8 @@
     return k >= 0 && out[k].type === 'emoji' && out[k].name === name;
   }
 
-  // Complete leaves exactly one "Merged. :thin-tick:" in a message. The first waiting emoji (or an
-  // existing Merged. :thin-tick:) is the one that stays. Every other waiting emoji, and every extra
-  // Merged. :thin-tick:, is removed. `state` is shared across all blocks of the message.
+  // Complete turns each waiting emoji into "Merged. :thin-tick:", so every link ends with its own.
+  // A run with nothing between (two waiting emoji, or a repeated Merged. :thin-tick:) becomes one.
   function trimTrailingSpace(out) {
     while (out.length && out[out.length - 1].type === 'text' && out[out.length - 1].text.trim() === '') out.pop();
     const last = out[out.length - 1];
@@ -244,12 +247,27 @@
   }
 
   // Walk rich_text elements. Returns { elements, changed }.
-  function rewriteElements(elements, state = { done: false }) {
+  function rewriteElements(elements, state = {}) {
     let changed = false;
     const out = [];
     const mergedSuffix = new RegExp(`${escapeRe(CONFIG.replacementText)}\\s*$`, 'i');
+    const isTick = (el) => !!el && el.type === 'emoji' && el.name === CONFIG.replacementEmoji;
+    // Index of the last element that is not blank text, before position `i`.
+    const lastReal = (i) => {
+      let k = i;
+      while (k >= 0 && out[k].type === 'text' && out[k].text.trim() === '') k--;
+      return k;
+    };
+    // Every link keeps its own Merged. tick. Only a run with nothing between (two waiting emoji in a
+    // row, or a repeated Merged. tick) becomes a single one.
     const waiting = () => {
-      if (!state.done) { out.push(...replacementElements()); state.done = true; } else trimTrailingSpace(out);
+      const k = lastReal(out.length - 1);
+      if (k >= 0 && isTick(out[k])) trimTrailingSpace(out);
+      else {
+        const last = out[out.length - 1];
+        if (last && !(last.type === 'text' && /\s$/.test(last.text))) out.push({ type: 'text', text: ' ' });
+        out.push(...replacementElements());
+      }
       changed = true;
     };
     for (const el of elements) {
@@ -264,21 +282,19 @@
           else out.push({ ...el, text: part });
         }
         changed = true;
-      } else if (el.type === 'emoji' && el.name === CONFIG.replacementEmoji) {
-        // An existing tick after "Merged." text: the first stays, later ones are removed with that text.
-        let k = out.length - 1;
-        while (k >= 0 && out[k].type === 'text' && out[k].text.trim() === '') k--;
+      } else if (isTick(el)) {
+        // An existing tick after "Merged." text stays, unless it directly repeats the one before it.
+        const k = lastReal(out.length - 1);
         if (k >= 0 && out[k].type === 'text' && mergedSuffix.test(out[k].text)) {
-          if (!state.done) {
-            state.done = true;
-            out.push(el);
-          } else {
-            const orig = out[k];
-            const before = orig.text.replace(mergedSuffix, '');
+          const orig = out[k];
+          const before = orig.text.replace(mergedSuffix, '');
+          const k2 = before.trim() === '' ? lastReal(k - 1) : -1;
+          if (k2 >= 0 && isTick(out[k2])) {
             out.length = k;
-            if (before !== '') out.push({ ...orig, text: before });
             trimTrailingSpace(out);
             changed = true;
+          } else {
+            out.push(el);
           }
         } else {
           out.push(el);
@@ -302,12 +318,10 @@
       ...CONFIG.waitingEmojiNames.map((n) => `${lead}:${escapeRe(n)}:`),
       ...CONFIG.waitingUnicode.map((u) => `${lead}${escapeRe(u)}`),
     ];
-    let done = false;
-    return text.replace(new RegExp(parts.join('|'), 'gi'), (m) => {
-      if (done) return '';
-      done = true;
-      return `${m.match(/^[ \t]*/)[0]}*${CONFIG.replacementText}* :${CONFIG.replacementEmoji}:`;
-    });
+    const unit = `(?:${parts.join('|')})`;
+    // A run of these with nothing else between becomes one Merged.; each link keeps its own.
+    return text.replace(new RegExp(`${unit}(?:${unit})*`, 'gi'),
+      (m) => `${m.match(/^[ \t]*/)[0]}*${CONFIG.replacementText}* :${CONFIG.replacementEmoji}:`);
   }
 
   /* ---- Adding the waiting emoji after review links ---- */
@@ -398,6 +412,99 @@
   function revertMergedText(text) {
     const re = new RegExp(`\\*?${escapeRe(CONFIG.replacementText)}\\*?\\s*:${escapeRe(CONFIG.replacementEmoji)}:`, 'gi');
     return text.replace(re, `:${CONFIG.waitingEmoji}:`);
+  }
+
+  /* ---- Merging one link at a time ---- */
+  const sameUrl = (a, b) => {
+    try { return new URL(a).href === new URL(b).href; } catch (e) { return a === b; }
+  };
+
+  // True when any waiting emoji is left in these rich_text elements.
+  function hasWaiting(elements) {
+    return elements.some((el) => isWaitingEmoji(el)
+      || (el.type === 'text' && CONFIG.waitingUnicode.some((u) => el.text.includes(u)))
+      || (Array.isArray(el.elements) && hasWaiting(el.elements)));
+  }
+
+  // Edit what directly follows the review link number `state.index` (counting every Gerrit or GitHub
+  // link in the message, in order): the waiting emoji becomes "Merged. :thin-tick:", or with
+  // `state.revert` the "Merged. :thin-tick:" becomes the waiting emoji. The link must have the URL the
+  // button was drawn for, or the message changed and nothing is edited.
+  function editLinkElements(elements, state) {
+    let changed = false;
+    const out = [];
+    const mergedText = CONFIG.replacementText.toLowerCase();
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i];
+      if (Array.isArray(el.elements)) {
+        const inner = editLinkElements(el.elements, state);
+        out.push(inner.changed ? { ...el, elements: inner.elements } : el);
+        changed = changed || inner.changed;
+        continue;
+      }
+      out.push(el);
+      if (!(el.type === 'link' && isReviewUrl(el.url)) || state.n++ !== state.index) continue;
+      if (!sameUrl(el.url, state.url)) throw new Error('The links in this message have changed since the button was drawn. Reload Slack and try again.');
+      state.found = true;
+      let j = i + 1;
+      while (j < elements.length && elements[j].type === 'text' && elements[j].text.trim() === '') j++;
+      const gap = elements.slice(i + 1, j);
+      const next = elements[j];
+      if (state.revert) {
+        // "Merged." text, optional spaces, then the tick.
+        if (!(next && next.type === 'text' && next.text.trim().toLowerCase() === mergedText)) continue;
+        let k = j + 1;
+        while (k < elements.length && elements[k].type === 'text' && elements[k].text.trim() === '') k++;
+        if (!(elements[k] && elements[k].type === 'emoji' && elements[k].name === CONFIG.replacementEmoji)) continue;
+        out.push(...gap);
+        if (gap.length === 0) out.push({ type: 'text', text: ' ' });
+        out.push({ type: 'emoji', name: CONFIG.waitingEmoji });
+        i = k;
+        changed = true;
+        continue;
+      }
+      let k = j;
+      while (k < elements.length && isWaitingEmoji(elements[k])) k++;
+      const lead = next && next.type === 'text' ? next.text.match(/^\s*/)[0] : '';
+      const unicode = k === j && next && next.type === 'text'
+        ? CONFIG.waitingUnicode.find((u) => next.text.slice(lead.length).startsWith(u)) : null;
+      if (k > j || unicode) {
+        out.push(...gap);
+        if (gap.length === 0 && lead === '') out.push({ type: 'text', text: ' ' });
+        else if (lead !== '') out.push({ type: 'text', text: lead });
+        out.push(...replacementElements());
+        if (unicode) {
+          const rest = next.text.slice(lead.length + unicode.length);
+          if (rest !== '') out.push({ ...next, text: rest });
+          i = j;
+        } else {
+          i = k - 1;
+        }
+        changed = true;
+      }
+    }
+    return { elements: out, changed };
+  }
+
+  // Same on the mrkdwn text, where links look like <url> or <url|label>.
+  function mergeLinkText(text, link, revert = false) {
+    const token = [...CONFIG.waitingEmojiNames.map((n) => `:${escapeRe(n)}:`), ...CONFIG.waitingUnicode.map(escapeRe)].join('|');
+    const run = revert
+      ? new RegExp(`^(\\s*)\\*?${escapeRe(CONFIG.replacementText)}\\*?\\s*:${escapeRe(CONFIG.replacementEmoji)}:`, 'i')
+      : new RegExp(`^(\\s*)(?:${token})+`);
+    const linkRe = /<(https?:[^|>]+)(?:\|[^>]*)?>/g;
+    let n = 0;
+    let m;
+    while ((m = linkRe.exec(text))) {
+      if (!isReviewUrl(m[1]) || n++ !== link.index) continue;
+      if (!sameUrl(m[1], link.url)) return text;
+      const end = m.index + m[0].length;
+      const r = text.slice(end).match(run);
+      if (!r) return text;
+      const put = revert ? `:${CONFIG.waitingEmoji}:` : `*${CONFIG.replacementText}* :${CONFIG.replacementEmoji}:`;
+      return `${text.slice(0, end)}${r[1] || ' '}${put}${text.slice(end + r[0].length)}`;
+    }
+    return text;
   }
 
   async function fetchMessage(channel, ts) {
@@ -562,12 +669,23 @@
     return true;
   }
 
-  async function markMerged(channel, ts) {
+  // `link` is null for all of the message, or { index, url } for one review link.
+  async function markMerged(channel, ts, link = null) {
     const msg = await fetchMessage(channel, ts);
 
-    // 1. Edit the message, only if it has a waiting emoji or an extra Merged. tick.
-    const state = { done: false }; // shared by all blocks: one Merged. :thin-tick: per message
-    await editMessage(channel, ts, msg, rewriteText(msg.text || ''), (els) => rewriteElements(els, state));
+    // 1. Edit the message, only if it has a waiting emoji or a repeated Merged. tick.
+    if (!link) {
+      await editMessage(channel, ts, msg, rewriteText(msg.text || ''), (els) => rewriteElements(els));
+    } else {
+      const state = { n: 0, index: link.index, url: link.url, found: false, left: false };
+      await editMessage(channel, ts, msg, mergeLinkText(msg.text || '', link), (els) => {
+        const r = editLinkElements(els, state);
+        state.left = state.left || hasWaiting(r.elements);
+        return r;
+      });
+      if (!state.found) throw new Error('Could not find that link in the message. Reload Slack and try again.');
+      if (state.left) return; // other links are still in review: stay pinned, no reaction
+    }
 
     // 2. React. Already reacted is fine.
     try {
@@ -582,6 +700,14 @@
     } catch (err) {
       if (err.slackError !== 'no_pin') throw err;
     }
+  }
+
+  // Turn the Merged. :thin-tick: after one review link back into the waiting emoji.
+  async function reviewLink(channel, ts, link) {
+    const msg = await fetchMessage(channel, ts);
+    const state = { n: 0, index: link.index, url: link.url, found: false, revert: true };
+    await editMessage(channel, ts, msg, mergeLinkText(msg.text || '', link, true), (els) => editLinkElements(els, state));
+    if (!state.found) throw new Error('Could not find that link in the message. Reload Slack and try again.');
   }
 
   async function pinForReview(channel, ts) {
@@ -701,6 +827,66 @@
 
   // Which run of adjacent waiting emoji (in reading order) the clicked emoji belongs to: its index, and
   // the emoji of that run, as { index, run }.
+  // The text rendered between two nodes, ignoring zero-width characters.
+  const textBetween = (a, b) => {
+    const range = document.createRange();
+    range.setStartAfter(a);
+    range.setEndBefore(b);
+    return range.toString().replace(/[\u200b-\u200d\ufeff]/g, '');
+  };
+
+  // The Gerrit and GitHub links of a message, in order, each with whether a waiting emoji follows it.
+  function reviewLinkInfo(host) {
+    const attrs = LEVEL_ATTRS();
+    const ticks = Array.from(host.querySelectorAll(`[data-stringify-emoji=":${CONFIG.replacementEmoji}:"]`))
+      .filter((t) => outermostEmoji(t) === t && !t.closest('[data-qa*="reaction"]'));
+    const anchors = Array.from(host.querySelectorAll('a[href]'))
+      .filter((a) => isReviewUrl(a.href) && !a.closest(`.${ACTIONS_CLASS}, .${BADGES_CLASS}, [data-qa*="reaction"], [data-qa*="attachment"]`));
+    const emoji = Array.from(host.querySelectorAll('[data-stringify-emoji]'))
+      .filter((s) => attrs.includes(s.getAttribute('data-stringify-emoji'))
+        && outermostEmoji(s) === s && !s.closest('[data-qa*="reaction"]'));
+    const follows = (a, s) => (a.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING) && !a.contains(s);
+    return anchors.map((a, index) => ({
+      index,
+      href: a.href,
+      merged: ticks.some((t) => follows(a, t) && textBetween(a, t).trim().toLowerCase() === CONFIG.replacementText.toLowerCase()),
+      waiting: emoji.some((s) => (a.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && !a.contains(s) && textBetween(a, s).trim() === ''),
+    }));
+  }
+
+  // What identifies a review link on its button: the Gerrit change number (.../+/167746 or .../c/167746)
+  // or the GitHub pull request or issue number (.../pull/123). Falls back to its place in the message.
+  function reviewNumber(url, index) {
+    const m = url.match(/\/\+\/(\d+)/) || url.match(/\/c\/(\d+)/) || url.match(/\/(?:pull|issues)\/(\d+)/);
+    return m ? m[1] : String(index + 1);
+  }
+
+  // The buttons for a pinned message. With one link, or none, a single Complete. With two or more:
+  // for each link, Complete N while it is waiting and Review N once it is merged (N is its Gerrit change
+  // or GitHub pull request number), then Complete all while two or more are waiting, or Complete when none is.
+  function mergedButtons(host) {
+    const whole = { label: CONFIG.buttonLabel, link: null, action: 'complete',
+      title: 'Unpin, replace the waiting emoji with "Merged." and add the done reaction' };
+    const links = reviewLinkInfo(host);
+    if (links.length < 2) return [whole];
+    const buttons = [];
+    for (const l of links) {
+      const link = { index: l.index, url: l.href };
+      if (l.waiting) {
+        buttons.push({ label: `${CONFIG.buttonLabel} ${reviewNumber(l.href, l.index)}`, link, action: 'complete',
+          title: `Replace the waiting emoji after ${reviewNumber(l.href, l.index)} with "Merged.": ${l.href}` });
+      } else if (l.merged) {
+        buttons.push({ label: `${CONFIG.linkReviewLabel} ${reviewNumber(l.href, l.index)}`, link, action: 'review', run: reviewLink,
+          title: `Put the waiting emoji back after ${reviewNumber(l.href, l.index)}: ${l.href}` });
+      }
+    }
+    const waiting = links.filter((l) => l.waiting).length;
+    if (waiting >= 2) buttons.push({ ...whole, label: `${CONFIG.buttonLabel} all`, title: `${whole.title}, for every link` });
+    else if (waiting === 0) buttons.push(whole);
+    return buttons;
+  }
+
   function runIndexOf(host, clicked) {
     const attrs = LEVEL_ATTRS();
     const spans = Array.from(host.querySelectorAll('[data-stringify-emoji]'))
@@ -708,12 +894,6 @@
         && outermostEmoji(s) === s && !s.closest('[data-qa*="reaction"]'));
     // Two emoji are in the same run when no text at all (not even a space) is rendered between them.
     // Comparing the text between them, not their position in the page, copes with any wrapper elements.
-    const textBetween = (a, b) => {
-      const range = document.createRange();
-      range.setStartAfter(a);
-      range.setEndBefore(b);
-      return range.toString().replace(/[\u200b-\u200d\ufeff]/g, '');
-    };
     const runs = [];
     for (const s of spans) {
       const last = runs[runs.length - 1];
@@ -779,7 +959,7 @@
 
   const busy = new Set(); // messages with an action in progress
 
-  async function onClick(event, kind, channel, ts) {
+  async function onClick(event, kind, channel, ts, spec) {
     event.preventDefault();
     event.stopPropagation();
     const button = event.currentTarget;
@@ -789,12 +969,12 @@
     button.disabled = true;
     button.textContent = 'Working…';
     try {
-      await KINDS[kind].run(channel, ts);
+      await (spec.run || KINDS[kind].run)(channel, ts, spec.link);
       button.textContent = 'Done';
     } catch (err) {
       console.error('[pinned-message-merged]', err);
       button.disabled = false;
-      button.textContent = KINDS[kind].label();
+      button.textContent = spec.label;
       alert(`Could not finish: ${err.message}\n\nThe pin state was left as it was. Parts of the change may already have been made.`);
     } finally {
       busy.delete(ts);
@@ -824,21 +1004,28 @@
     const rows = Array.from(scope.querySelectorAll(`.${ACTIONS_CLASS}`));
     const inRightPlace = (r) => (badges ? r.parentElement === badges && badges.lastElementChild === r
       : anchor ? r.previousElementSibling === anchor : r.parentElement === host);
-    const keep = rows.find((r) => r.dataset.ts === ts && r.dataset.kind === kind && inRightPlace(r));
+    const specs = kind === 'merged' ? mergedButtons(host)
+      : [{ label: KINDS[kind].label(), title: KINDS[kind].title, link: null }];
+    const sig = specs.map((b) => `${b.action || ''}|${b.label}|${b.link ? b.link.url : ''}`).join('\n');
+    const keep = rows.find((r) => r.dataset.ts === ts && r.dataset.kind === kind && r.dataset.sig === sig && inRightPlace(r));
     rows.forEach((r) => { if (r !== keep) r.remove(); });
     if (keep) return;
     const row = document.createElement('div');
     row.className = ACTIONS_CLASS;
     row.dataset.ts = ts;
     row.dataset.kind = kind;
+    row.dataset.sig = sig;
     row.setAttribute('data-stringify-ignore', 'true');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = KINDS[kind].label();
-    button.title = KINDS[kind].title;
     const channel = pageChannelId();
-    button.addEventListener('click', (e) => onClick(e, kind, channel, ts));
-    row.appendChild(button);
+    for (const spec of specs) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = spec.label;
+      button.title = spec.title;
+      if (spec.action) button.dataset.action = spec.action;
+      button.addEventListener('click', (e) => onClick(e, kind, channel, ts, spec));
+      row.appendChild(button);
+    }
     if (badges) {
       row.classList.add(INLINE_CLASS);
       badges.appendChild(row);
