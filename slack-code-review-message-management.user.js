@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack code review message management
 // @namespace    https://github.com/nevdelap
-// @version      1.2.2
+// @version      1.3.15
 // @description  Adds "Complete" to your pinned messages in a configured channel (unpins, one bold "Merged. :thin-tick:", adds :tickdone:) and "In Review" to your unpinned messages with Gerrit or GitHub links (pins, bolds the subject line, adds :waiting-for-review: after the links, removes :tickdone:).
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -58,6 +58,9 @@
     // Ask "OK?" before doing anything.
     confirmFirst: false,
 
+    // Review level clicks: the message is edited this long after your last click.
+    cycleDebounceMs: 1000,
+
     debounceMs: 250,
     debug: false,
   };
@@ -113,9 +116,9 @@
   const STYLE_ID = 'pmm-style';
   const CYCLE_CLASS = 'pmm-cycle';
   const INLINE_CLASS = 'pmm-inline';
-  const BUSY_CLASS = 'pmm-busy';
+  const LEVEL_TAG_CLASS = 'pmm-level';
   const BADGES_CLASS = 'pma-badge'; // the row the aging counters script draws
-  const log = (...args) => { if (CONFIG.debug) console.debug('[pinned-message-merged]', ...args); };
+  const log = (...args) => { if (CONFIG.debug) console.debug('[slack-code-review-message-management]', ...args); };
 
   function isTargetChannel() {
     const m = location.pathname.match(/^\/client\/([^/]+)(?:\/([^/]+))?/);
@@ -148,8 +151,8 @@
       .${ACTIONS_CLASS}[data-kind="merged"] button[data-action="review"] { background: rgba(128,128,128,.14); border-color: rgba(128,128,128,.7); color: inherit; }
       .${ACTIONS_CLASS}[data-kind="merged"] button[data-action="review"]:hover { background: rgba(128,128,128,.3); }
       .${ACTIONS_CLASS} button:disabled { cursor: default; opacity: .6; box-shadow: none; transform: none; }
-      .${BUSY_CLASS} { cursor: progress !important; animation: pmm-pulse .7s ease-in-out infinite alternate; }
-      @keyframes pmm-pulse { from { opacity: .2; } to { opacity: .7; } }
+      .${LEVEL_TAG_CLASS} { display: inline; cursor: pointer; }
+      .${LEVEL_TAG_CLASS}-zany { font-size: 20px; line-height: 1; }
       ${LEVEL_ATTRS().map((a) => `.${CYCLE_CLASS} [data-stringify-emoji="${a}"]`).join(', ')} { cursor: pointer; }
     `;
     document.head.appendChild(style);
@@ -235,8 +238,7 @@
     return k >= 0 && out[k].type === 'emoji' && out[k].name === name;
   }
 
-  // Complete turns each waiting emoji into "Merged. :thin-tick:", so every link ends with its own.
-  // A run with nothing between (two waiting emoji, or a repeated Merged. :thin-tick:) becomes one.
+  // Removes trailing blank text (and trailing spaces on the last text) from `out`.
   function trimTrailingSpace(out) {
     while (out.length && out[out.length - 1].type === 'text' && out[out.length - 1].text.trim() === '') out.pop();
     const last = out[out.length - 1];
@@ -246,8 +248,10 @@
     }
   }
 
+  // Complete turns each waiting emoji into "Merged. :thin-tick:", so every link ends with its own.
+  // A run with nothing between (two waiting emoji, or a repeated Merged. :thin-tick:) becomes one.
   // Walk rich_text elements. Returns { elements, changed }.
-  function rewriteElements(elements, state = {}) {
+  function rewriteElements(elements) {
     let changed = false;
     const out = [];
     const mergedSuffix = new RegExp(`${escapeRe(CONFIG.replacementText)}\\s*$`, 'i');
@@ -300,7 +304,7 @@
           out.push(el);
         }
       } else if (Array.isArray(el.elements)) {
-        const inner = rewriteElements(el.elements, state);
+        const inner = rewriteElements(el.elements);
         out.push(inner.changed ? { ...el, elements: inner.elements } : el);
         changed = changed || inner.changed;
       } else {
@@ -497,7 +501,8 @@
     let m;
     while ((m = linkRe.exec(text))) {
       if (!isReviewUrl(m[1]) || n++ !== link.index) continue;
-      if (!sameUrl(m[1], link.url)) return text;
+      const textUrl = m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'); // &amp; last: Slack escapes the text
+      if (!sameUrl(textUrl, link.url)) return text;
       const end = m.index + m[0].length;
       const r = text.slice(end).match(run);
       if (!r) return text;
@@ -568,7 +573,7 @@
       win.loading = true;
       loadWindow(channel, win)
         .catch((err) => {
-          console.warn('[pinned-message-merged] author lookup failed -', err.message);
+          console.warn('[slack-code-review-message-management] author lookup failed -', err.message);
           // Try again later: not at once (no tight loop), and not never (a passing error must not leave
           // the channel without buttons). A rescan is scheduled for when the wait is over.
           win.retryAt = Date.now() + LOOKUP_RETRY_MS;
@@ -578,7 +583,6 @@
     }
     return win.own.has(ts);
   }
-
 
   /* ---- First line of a review message: people, then a bold subject ---- */
   // The first line of a review message is a list of people (mentions) and a subject. Any part of the
@@ -780,7 +784,7 @@
         const run = list.slice(i, j);
         if (state.n++ === state.target) {
           state.found = levelOfRun(run);
-          if (state.found === state.expect) { out.push(...levelElements(nextLevel(state.found))); changed = true; } else out.push(...run);
+          if (state.found === state.expect) { out.push(...levelElements(state.to)); changed = true; } else out.push(...run);
         }
         else out.push(...run);
         i = j;
@@ -797,22 +801,21 @@
     return { elements: changed ? out : elements, changed };
   }
 
-  function cycleRunText(text, target, expect) {
+  function cycleRunText(text, target, expect, to) {
     const tokens = [...CONFIG.waitingEmojiNames.map((n) => `:${escapeRe(n)}:`), ...CONFIG.waitingUnicode.map(escapeRe)];
     let n = 0;
     return text.replace(new RegExp(`(?:${tokens.join('|')})+`, 'g'), (run) => {
       if (n++ !== target) return run;
       const level = /zany_face|🤪/.test(run) ? 3 : Math.min((run.match(new RegExp(`:${escapeRe(CONFIG.waitingEmoji)}:`, 'g')) || []).length, 2);
       if (level !== expect) return run;
-      const next = nextLevel(level);
-      return next === 3 ? ':zany_face:' : `:${CONFIG.waitingEmoji}:`.repeat(next);
+      return to === 3 ? ':zany_face:' : `:${CONFIG.waitingEmoji}:`.repeat(to);
     });
   }
 
-  async function cycleLevel(channel, ts, target, expect) {
+  async function cycleLevel(channel, ts, target, expect, to) {
     const msg = await fetchMessage(channel, ts);
-    const state = { n: 0, target, expect, found: null };
-    const done = await editMessage(channel, ts, msg, cycleRunText(msg.text || '', target, expect), (els) => cycleRun(els, state));
+    const state = { n: 0, target, expect, to, found: null };
+    const done = await editMessage(channel, ts, msg, cycleRunText(msg.text || '', target, expect, to), (els) => cycleRun(els, state));
     if (!done) {
       throw new Error(`Could not match that emoji with the message (it has ${state.n} group(s) of review emoji, you clicked group ${target + 1}${state.found ? `, which is level ${state.found} in the message but level ${expect} on screen` : ''}). Reload Slack and try again.`);
     }
@@ -825,14 +828,17 @@
     return top;
   };
 
-  // Which run of adjacent waiting emoji (in reading order) the clicked emoji belongs to: its index, and
-  // the emoji of that run, as { index, run }.
-  // The text rendered between two nodes, ignoring zero-width characters.
+  // The text rendered between two nodes, ignoring zero-width characters and anything that is not message
+  // text: tooltips (Slack shows one beside an emoji you click or hover over) and this
+  // script's own level label.
+  const NOT_MESSAGE_TEXT = `[data-sk="tooltip"], [role="tooltip"], .${LEVEL_TAG_CLASS}`;
   const textBetween = (a, b) => {
     const range = document.createRange();
     range.setStartAfter(a);
     range.setEndBefore(b);
-    return range.toString().replace(/[\u200b-\u200d\ufeff]/g, '');
+    const part = range.cloneContents();
+    part.querySelectorAll(NOT_MESSAGE_TEXT).forEach((n) => n.remove());
+    return part.textContent.replace(/[\u200b-\u200d\ufeff]/g, '');
   };
 
   // The Gerrit and GitHub links of a message, in order, each with whether a waiting emoji follows it.
@@ -887,7 +893,8 @@
     return buttons;
   }
 
-  function runIndexOf(host, clicked) {
+  // The runs of adjacent waiting emoji in a message, in reading order: arrays of emoji elements.
+  function runsIn(host) {
     const attrs = LEVEL_ATTRS();
     const spans = Array.from(host.querySelectorAll('[data-stringify-emoji]'))
       .filter((s) => attrs.includes(s.getAttribute('data-stringify-emoji'))
@@ -900,52 +907,286 @@
       if (last && textBetween(last[last.length - 1], s) === '') last.push(s); // nothing between: same run
       else runs.push([s]);
     }
-    const index = runs.findIndex((r) => r.includes(clicked));
-    const run = index < 0 ? [] : runs[index];
-    const sanity = run.some((s) => ['🤪', ':zany_face:'].includes(s.getAttribute('data-stringify-emoji')));
-    return { index, run, level: sanity ? 3 : Math.min(run.length, 2) };
+    return runs;
   }
 
-  async function onEmojiClick(event) {
-    const hit = event.target.closest && event.target.closest('[data-stringify-emoji]');
-    if (!hit) return;
-    const span = outermostEmoji(hit);
-    if (!LEVEL_ATTRS().includes(span.getAttribute('data-stringify-emoji'))) return;
-    const host = span.closest(`.${CYCLE_CLASS}`); // only your own messages that are in review
-    if (!host || span.closest('[data-qa*="reaction"]')) return;
-    const row = scopeOf(host).querySelector(`.${ACTIONS_CLASS}`);
-    if (!row) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const ts = row.dataset.ts;
-    if (busy.has(ts)) return;
-    const { index: target, run, level } = runIndexOf(host, span);
-    log('cycle', ts, 'run', target);
-    if (target < 0) return;
-    busy.add(ts);
-    // Show at once that something is happening: the emoji pulse while the change goes through. The
-    // pulse ends when Slack has redrawn the message (the emoji are replaced) or, at the latest, a few
-    // seconds after the change was accepted, whatever Slack does with the page. A hard stop covers a
-    // call that never answers. The `finally` below always removes it.
-    run.forEach((s) => s.classList.add(BUSY_CLASS));
-    const clear = () => run.forEach((s) => s.classList.remove(BUSY_CLASS));
-    const hardStop = setTimeout(clear, 20000);
+  // The review level a run of emoji shows: one or two waiting emoji, or 3 for the sanity check.
+  const runLevel = (run) => (run.some((s) => ['🤪', ':zany_face:'].includes(s.getAttribute('data-stringify-emoji'))) ? 3 : Math.min(run.length, 2));
+
+  // Which run the clicked emoji belongs to: its index, the emoji of that run, and its level, as
+  // { index, run, level }.
+  function runIndexOf(host, clicked) {
+    const runs = runsIn(host);
+    const index = runs.findIndex((r) => r.includes(clicked));
+    const run = index < 0 ? [] : runs[index];
+    return { index, run, level: runLevel(run) };
+  }
+
+  // The emoji of run number `target` of message `ts` as the page shows them now. Slack may have redrawn
+  // the message since the click, so the elements saved at click time can be gone. The same message can
+  // be on screen in more than one place (list, thread pane, Pins tab): the one holding `near` is used.
+  function liveRun(ts, target, saved, near = null) {
+    const hosts = Array.from(document.querySelectorAll(`.${CYCLE_CLASS}`))
+      .filter((h) => { const row = scopeOf(h).querySelector(`.${ACTIONS_CLASS}`); return row && row.dataset.ts === ts; });
+    const host = (near && hosts.find((h) => h.contains(near))) || hosts[0];
+    const run = host ? runsIn(host)[target] : null;
+    return run && run.length ? run : saved;
+  }
+
+  // Clicks are debounced. Each click shows at once what the message will look like when the change is
+  // made (one eye, two, or 🤪), pulsing in place of the real emoji, and the message is edited once,
+  // CONFIG.cycleDebounceMs after the last click, straight to the level you ended on. Clicks made while an
+  // edit of the same emoji is going through carry on from the level that edit is setting.
+  const pendingCycles = new Map(); // "<ts>:<run index>" -> { key, channel, ts, target, expect, to, run, hidden, timer, preview }
+  const inFlightCycles = new Map(); // same keys: the pending entry whose edit is going through
+  const lastSetLevel = new Map(); // same keys: { level, at } of the last accepted edit, for when Slack is slow to redraw
+  const LAST_SET_MS = 5000; // how long an accepted level is trusted over what the page shows
+
+  // An emoji element to copy for the preview: a waiting emoji of the group, or any on the page.
+  const waitingTemplate = (run) => run.find((s) => s.getAttribute('data-stringify-emoji') === `:${CONFIG.waitingEmoji}:`)
+    || document.querySelector(`img[data-stringify-emoji=":${CONFIG.waitingEmoji}:"]`);
+
+  // The waiting emoji as Slack draws it (its wrapper, cleaned like a preview copy), remembered whenever
+  // one is on the page and kept in Tampermonkey's storage, so the preview can draw it even when the
+  // message shows 🤪 and no eye is on the page. Kept per emoji name.
+  const WAITING_HTML_KEY = `waitingEmojiHtml:${CONFIG.waitingEmoji}`;
+  let waitingHtml = hasStorage ? GM_getValue(WAITING_HTML_KEY, '') : '';
+  function rememberWaitingEmoji() {
+    const img = Array.from(document.querySelectorAll(`img[data-stringify-emoji=":${CONFIG.waitingEmoji}:"]`))
+      .find((i) => !i.closest('[data-qa*="reaction"]'));
+    if (!img) return;
+    const html = previewEmoji(img).outerHTML;
+    if (html === waitingHtml) return;
+    waitingHtml = html;
+    if (hasStorage) GM_setValue(WAITING_HTML_KEY, waitingHtml);
+  }
+  // Until a waiting emoji has been seen on the page, its picture comes from Slack's emoji list. It is asked
+  // for when a preview first needs it (not at page load: the list can be large), one call at a time (every
+  // caller gets the same promise), again after a failure no sooner than 30 seconds later, and not again
+  // when the list has no such emoji. The page's own markup replaces this when one is seen.
+  let waitingApiSrc = '';
+  let waitingApiPromise = null;
+  let waitingApiRetryAt = 0;
+  function fetchWaitingEmojiSrc() {
+    if (waitingApiPromise) return waitingApiPromise;
+    if (waitingApiSrc || Date.now() < waitingApiRetryAt) return Promise.resolve();
+    waitingApiPromise = (async () => {
+      try {
+        const { emoji = {} } = await slackApi('emoji.list', {});
+        let url = emoji[CONFIG.waitingEmoji];
+        if (typeof url === 'string' && url.startsWith('alias:')) url = emoji[url.slice(6)];
+        if (typeof url === 'string' && url.startsWith('https://')) waitingApiSrc = url;
+        else waitingApiRetryAt = Infinity; // the list has no such emoji
+      } catch (err) {
+        waitingApiRetryAt = Date.now() + 30000;
+        log('could not load the emoji list', err.message);
+      } finally {
+        waitingApiPromise = null;
+      }
+    })();
+    return waitingApiPromise;
+  }
+  function emojiFromSrc(src) {
+    const wrap = document.createElement('span');
+    wrap.className = 'c-emoji c-emoji__medium c-emoji--inline';
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = `:${CONFIG.waitingEmoji}:`;
+    img.width = 22; // Slack's own styles for the emoji override these when they apply
+    img.height = 22;
+    wrap.appendChild(img);
+    return wrap;
+  }
+  function emojiFromHtml(html) {
+    const box = document.createElement('template');
+    box.innerHTML = html;
+    const el = box.content.firstElementChild;
+    if (!el) return null;
+    // The markup was copied from the page into storage: drop anything that could run code.
+    el.querySelectorAll('script').forEach((n) => n.remove());
+    [el, ...el.querySelectorAll('*')].forEach((n) => Array.from(n.attributes).forEach((a) => { if (/^on/i.test(a.name)) n.removeAttribute(a.name); }));
+    return el;
+  }
+
+  // A copy of an emoji as Slack draws it, without the attributes this script and Slack look for, so it is
+  // never mistaken for a real emoji of the message.
+  function previewEmoji(tpl) {
+    const copy = (tpl.closest('.c-emoji') || tpl).cloneNode(true);
+    [copy, ...copy.querySelectorAll('*')].forEach((n) => {
+      ['data-stringify-emoji', 'data-stringify-type', 'data-sk'].forEach((a) => n.removeAttribute(a));
+      if (n.style) n.style.display = '';
+      if (n.getAttribute('style') === '') n.removeAttribute('style');
+    });
+    return copy;
+  }
+
+  // Hides the emoji's own wrapper too (Slack gives it width and margins), so the preview takes its place.
+  const hideEmoji = (p, els) => els.forEach((s) => { const w = s.closest('.c-emoji') || s; w.style.display = 'none'; p.hidden.add(w); });
+
+  // The element to look for the message near: its preview while that is on the page, else its emoji.
+  const nearOf = (p) => (p.preview && p.preview.isConnected ? p.preview : p.run[0]);
+
+  // Hides the real emoji of the group and draws the level it is going to have in their place, pulsing.
+  function showPreview(p) {
+    p.run = liveRun(p.ts, p.target, p.run, nearOf(p));
+    const tpl = p.to === 3 ? null : waitingTemplate(p.run);
+    if (!p.preview || !p.preview.isConnected) {
+      const first = p.run[0];
+      const anchor = first.closest('.c-emoji') || first;
+      if (!anchor.isConnected) return; // the message is not on the page any more
+      p.preview = document.createElement('span');
+      p.preview.className = LEVEL_TAG_CLASS;
+      p.preview.dataset.key = p.key;
+      p.preview.setAttribute('data-stringify-ignore', 'true');
+      anchor.insertAdjacentElement('beforebegin', p.preview);
+      // The pending and the going-through entry of this emoji share one preview.
+      for (const m of [pendingCycles, inFlightCycles]) { const e = m.get(p.key); if (e) e.preview = p.preview; }
+    }
+    hideEmoji(p, p.run);
+    const parts = [];
+    if (p.to === 3) {
+      const zany = document.createElement('span');
+      zany.className = `${LEVEL_TAG_CLASS}-zany`;
+      zany.textContent = CONFIG.waitingUnicode[0];
+      parts.push(zany);
+    } else if (tpl) {
+      for (let i = 0; i < p.to; i++) parts.push(previewEmoji(tpl));
+    } else if (waitingHtml && emojiFromHtml(waitingHtml)) {
+      for (let i = 0; i < p.to; i++) parts.push(emojiFromHtml(waitingHtml));
+    } else if (waitingApiSrc) {
+      for (let i = 0; i < p.to; i++) parts.push(emojiFromSrc(waitingApiSrc));
+    } else {
+      parts.push(document.createTextNode(`:${CONFIG.waitingEmoji}:`.repeat(p.to))); // no picture of it is known yet
+      // Ask Slack for the emoji's picture and draw it when it arrives, if this preview is still on show.
+      fetchWaitingEmojiSrc().then(() => {
+        const cur = pendingCycles.get(p.key) || inFlightCycles.get(p.key); // a later click may have taken over
+        if (waitingApiSrc && cur && cur.preview && cur.preview.isConnected) showPreview(cur);
+      });
+    }
+    p.preview.replaceChildren(...parts);
+    // The pulse is a Web Animation, not a class: Slack can reset an element's class when it redraws.
+    if (!p.preview.getAnimations().length) {
+      p.preview.animate([{ opacity: 0.2 }, { opacity: 0.8 }], { duration: 700, easing: 'ease-in-out', iterations: Infinity, direction: 'alternate' });
+    }
+  }
+
+  // showPreview for the edit itself: drawing is only a courtesy, so a failure in it must not stop the edit.
+  function drawPreview(p) {
     try {
-      await cycleLevel(pageChannelId(), ts, target, level);
-      // Wait briefly for Slack's redraw: it replaces the emoji, so they leave the page.
-      for (let waited = 0; waited < 3000 && run.every((s) => s.isConnected); waited += 100) {
+      showPreview(p);
+    } catch (err) {
+      console.error('[slack-code-review-message-management]', err);
+    }
+  }
+
+  // Takes the preview away and shows the real emoji again, unless a later click carries on with it.
+  function removePreview(key, p) {
+    if (!p.preview) return;
+    const q = pendingCycles.get(key);
+    if (q && q.preview === p.preview) return;
+    p.preview.getAnimations().forEach((a) => a.cancel());
+    p.preview.remove();
+    p.hidden.forEach((s) => { s.style.display = ''; });
+    p.hidden.clear();
+  }
+
+  async function flushCycle(key) {
+    const p = pendingCycles.get(key);
+    if (!p) return;
+    if (busy.has(p.ts)) { // another change to this message is going through: try again shortly
+      p.timer = setTimeout(() => flushCycle(key), 100);
+      return;
+    }
+    pendingCycles.delete(key);
+    if (p.to === p.expect) { removePreview(key, p); return; } // clicked all the way round: nothing to change
+    busy.add(p.ts);
+    inFlightCycles.set(key, p);
+    try {
+      // Slack may have redrawn the message since the last click: draw the preview again if it is gone.
+      if (!p.preview || !p.preview.isConnected) drawPreview(p);
+      hideEmoji(p, liveRun(p.ts, p.target, p.run, nearOf(p)));
+      await cycleLevel(p.channel, p.ts, p.target, p.expect, p.to);
+      lastSetLevel.set(key, { level: p.to, at: Date.now() });
+      // The preview stays until the page shows the new level (Slack has redrawn the message), at the
+      // latest 3 seconds after the change was accepted. Emoji of the old level that Slack draws in the
+      // meantime are hidden too.
+      for (let waited = 0; waited < 3000; waited += 100) {
+        const live = liveRun(p.ts, p.target, null, nearOf(p));
+        if (live) {
+          hideEmoji(p, live); // also the new level's emoji, so none shows beside a preview a later click keeps
+          if (runLevel(live) === p.to) break;
+        }
+        if (!p.preview || !p.preview.isConnected) drawPreview(p);
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     } catch (err) {
-      console.error('[pinned-message-merged]', err);
-      clear();
+      console.error('[slack-code-review-message-management]', err);
       alert(`Could not change the review level: ${err.message}`);
+      // The message still has the level this edit started from: a click queued behind it starts from that.
+      const queued = pendingCycles.get(key);
+      if (queued) queued.expect = p.expect;
     } finally {
-      clearTimeout(hardStop);
-      clear();
-      busy.delete(ts);
+      inFlightCycles.delete(key);
+      removePreview(key, p);
+      busy.delete(p.ts);
     }
   }
+
+  function onEmojiClick(event) {
+    const target0 = event.target;
+    if (!target0.closest) return;
+    let ts;
+    let target;
+    let run;
+    let level;
+    const preview = target0.closest(`.${LEVEL_TAG_CLASS}`);
+    if (preview) { // a click on the preview carries on from the pending (or going-through) change
+      const src = pendingCycles.get(preview.dataset.key) || inFlightCycles.get(preview.dataset.key);
+      event.preventDefault();
+      event.stopPropagation();
+      if (!src) return;
+      ({ ts, target, run } = src);
+    } else {
+      const hit = target0.closest('[data-stringify-emoji]');
+      if (!hit) return;
+      const span = outermostEmoji(hit);
+      if (!LEVEL_ATTRS().includes(span.getAttribute('data-stringify-emoji'))) return;
+      const host = span.closest(`.${CYCLE_CLASS}`); // only your own messages that are in review
+      if (!host || span.closest('[data-qa*="reaction"]')) return;
+      const row = scopeOf(host).querySelector(`.${ACTIONS_CLASS}`);
+      if (!row) return;
+      event.preventDefault();
+      event.stopPropagation();
+      ts = row.dataset.ts;
+      ({ index: target, run, level } = runIndexOf(host, span));
+      if (target < 0) return;
+    }
+    // A button's change (Complete, Review N, In Review) is going through for this message: a level click
+    // now would be made against a message that is about to change.
+    if (busy.has(ts) && !Array.from(inFlightCycles.keys()).some((k) => k.startsWith(`${ts}:`))) return;
+    log('cycle', ts, 'run', target);
+    const key = `${ts}:${target}`;
+    let p = pendingCycles.get(key);
+    if (!p) {
+      // While an edit of this emoji is going through, the message is about to show the level it sets.
+      const inFlight = inFlightCycles.get(key);
+      const recent = lastSetLevel.get(key);
+      const fresh = recent && Date.now() - recent.at < LAST_SET_MS;
+      if (recent && !fresh) lastSetLevel.delete(key);
+      const start = inFlight ? inFlight.to : fresh ? recent.level : level;
+      p = {
+        key, channel: pageChannelId(), ts, target, expect: start, to: start, run, timer: null,
+        preview: inFlight ? inFlight.preview : null, hidden: inFlight ? inFlight.hidden : new Set(),
+      };
+      pendingCycles.set(key, p);
+    }
+    clearTimeout(p.timer);
+    if (!preview) p.run = run; // Slack may have redrawn the message since the last click
+    p.to = nextLevel(p.to);
+    p.timer = setTimeout(() => flushCycle(key), CONFIG.cycleDebounceMs); // set first: the edit goes ahead whatever the drawing does
+    showPreview(p);
+  }
+
 
   /* ======================================================================
    * Button
@@ -966,13 +1207,22 @@
     if (busy.has(ts)) return;
     if (CONFIG.confirmFirst && !confirm(KINDS[kind].confirm)) return;
     busy.add(ts);
+    // The button changes the message, so a level remembered from an earlier cycle is no longer reliable.
+    for (const k of lastSetLevel.keys()) if (k.startsWith(`${ts}:`)) lastSetLevel.delete(k);
+    // A level click still waiting out its delay is dropped: the button's change wins.
+    for (const [k, p] of pendingCycles) {
+      if (!k.startsWith(`${ts}:`)) continue;
+      clearTimeout(p.timer);
+      pendingCycles.delete(k);
+      removePreview(k, p);
+    }
     button.disabled = true;
     button.textContent = 'Working…';
     try {
       await (spec.run || KINDS[kind].run)(channel, ts, spec.link);
       button.textContent = 'Done';
     } catch (err) {
-      console.error('[pinned-message-merged]', err);
+      console.error('[slack-code-review-message-management]', err);
       button.disabled = false;
       button.textContent = spec.label;
       alert(`Could not finish: ${err.message}\n\nThe pin state was left as it was. Parts of the change may already have been made.`);
@@ -980,7 +1230,6 @@
       busy.delete(ts);
     }
   }
-
 
   // The element that holds a whole message: the buttons, the reactions bar and the message text are all inside it.
   const scopeOf = (host) => host.closest('[data-qa="message_container"], [data-qa="virtual-list-item"]') || host;
@@ -1046,6 +1295,7 @@
     scopeOf(host).querySelectorAll(`.${ACTIONS_CLASS}`).forEach((el) => el.remove());
     host.classList.remove(CYCLE_CLASS);
   };
+
   /* ======================================================================
    * Reading Slack's DOM (same attributes as the aging counters script)
    * ====================================================================== */
@@ -1120,10 +1370,11 @@
         removeRows();
       } else {
         injectStyle();
+        rememberWaitingEmoji();
         log(`buttons: ${processMainList()} in list, ${processPinsTab()} in Pins tab, ${processThreadPane()} in thread pane`);
       }
     } catch (err) {
-      console.error('[pinned-message-merged]', err);
+      console.error('[slack-code-review-message-management]', err);
     } finally {
       observe();
     }
@@ -1138,7 +1389,10 @@
   // and we never move our row once placed, so the two scripts cannot trigger each other in a loop.
   function isOwnMutation(m) {
     const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-    return el !== null && el.closest(`.${ACTIONS_CLASS}`) !== null;
+    if (el !== null && el.closest(`.${ACTIONS_CLASS}, .${LEVEL_TAG_CLASS}`) !== null) return true;
+    // The preview being put in or taken out of the message.
+    const nodes = [...m.addedNodes, ...m.removedNodes];
+    return nodes.length > 0 && nodes.every((n) => n.nodeType === 1 && n.classList.contains(LEVEL_TAG_CLASS));
   }
 
   function observe() {
@@ -1161,7 +1415,7 @@
     document.addEventListener('click', onEmojiClick, true);
     schedule();
     if (!CONFIG.channelId && !CONFIG.channelName) {
-      console.warn('[pinned-message-merged] No channel set. Open the channel and choose "Set this channel" in the Tampermonkey menu.');
+      console.warn('[slack-code-review-message-management] No channel set. Open the channel and choose "Set this channel" in the Tampermonkey menu.');
     }
     log('started');
   }

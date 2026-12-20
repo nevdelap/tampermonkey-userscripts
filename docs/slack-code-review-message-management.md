@@ -37,14 +37,15 @@ Edits to `CONFIG` are lost when the script updates, so prefer **Set this channel
 | `reviewLinkHosts` | `[/^github\.com$/i, /^gerrit\./i]` | Link host patterns that get the waiting emoji. |
 | `waitingEmoji` | `'waiting-for-review'` | Emoji added after review links. |
 | `confirmFirst` | `false` | Ask for confirmation before acting. |
-| `debug` | `false` | Logs to the browser console with the prefix `[pinned-message-merged]`. |
+| `cycleDebounceMs` | `1000` | How long after your last click on a waiting emoji the review level is changed in Slack (see Review level). |
+| `debug` | `false` | Logs to the browser console with the prefix `[slack-code-review-message-management]`. |
 
-Author lookup failures are always logged to the console with the prefix `[pinned-message-merged]`.
+Author lookup failures are always logged to the console with the prefix `[slack-code-review-message-management]`.
 
 ## How it works
 
 - **Finding messages:** the same `data-*` attributes as the aging script (`data-qa-label="pinned"` and `data-msg-ts` on message containers, `data-item-key` in the Pins tab). The channel ID comes from the page URL.
-- **Making the change:** Slack has no page control for editing a message from a script, so the script calls Slack's web API (`conversations.history`, `chat.update`, `reactions.add`, `pins.remove`) from the Slack page through Tampermonkey's request function (`GM_xmlhttpRequest`, allowed to reach `slack.com` only, which avoids the browser blocking a direct call), using the session token the web client keeps in `localStorage` (`localConfig_v2`) and your `d` cookie. This is your own logged-in session, and nothing is sent to any other host. There is no Slack app or OAuth token.
+- **Making the change:** Slack has no page control for editing a message from a script, so the script calls Slack's web API (`conversations.history`, `chat.update`, `reactions.add`, `pins.remove`, and `emoji.list`, when the waiting emoji's picture is needed) from the Slack page through Tampermonkey's request function (`GM_xmlhttpRequest`, allowed to reach `slack.com` only, which avoids the browser blocking a direct call), using the session token the web client keeps in `localStorage` (`localConfig_v2`) and your `d` cookie. This is your own logged-in session, and nothing is sent to any other host. There is no Slack app or OAuth token.
 - **Editing the text:** it edits the message's rich text blocks in place, so links, formatting and mentions are kept, and sets the plain text to match. If the message has no waiting emoji, the text is not touched.
 - **Order and failure:** edit, then react, then unpin. If a step fails, an alert says so and the message stays pinned, so you can click the button again. Repeating is safe: an existing reaction is accepted, and an already-removed pin is accepted.
 
@@ -66,6 +67,7 @@ Author lookup failures are always logged to the console with the prefix `[pinned
 6. Check that messages from other people, pinned or not, have no button.
 7. Check the button also appears in the Pins tab and in the thread panel.
 8. With the aging script on as well, check the badges and button both show and nothing flickers.
+9. Click a waiting emoji three times quickly: each click shows the next level in place of the emoji, pulsing (two eyes, then 🤪, then one eye again), and no edit is made. Click it twice and wait: one edit, to level 3 from level 1.
 
 ## One of each
 
@@ -96,9 +98,9 @@ On one of your own pinned (in review) messages, click a waiting emoji to cycle t
 | `:waiting-for-review::waiting-for-review:` | A more thorough review. |
 | `🤪` | A sanity check. |
 
-Each click moves to the next one and wraps from `🤪` back to one. When a message has a waiting emoji after each of several links, each group is cycled on its own: the group you click. The pointer turns into a hand over the emoji only on messages where this works. Clicks on the emoji in the reactions bar are ignored.
+Each click moves to the next one and wraps from `🤪` back to one. Clicks are debounced: each click shows at once, pulsing in place of the real emoji, what the message will look like (one eye, two eyes or `🤪`), and the message is edited once, `cycleDebounceMs` (1 second) after your last click, going straight to the level you ended on. If you click all the way round to where you started, nothing is changed. When a message has a waiting emoji after each of several links, each group is cycled on its own: the group you click. The pointer turns into a hand over the emoji only on messages where this works. Clicks on the emoji in the reactions bar are ignored.
 
-While the change is going through, the emoji you clicked pulse and the pointer shows a busy cursor, until Slack redraws the message, or at most about 3 seconds after the change was accepted (it always stops when it fails, and an alert appears). The change takes two calls to Slack, to read the message and then to edit it, plus the time Slack takes to redraw.
+Clicks made while an edit is going through carry on from the level that edit is setting; click the pulsing emoji to carry on. The pulse stops, and the real emoji come back, when Slack has redrawn the message with the new level, or at most about 3 seconds after the change was accepted (it also stops when the change fails, and an alert appears). The change takes two calls to Slack, to read the message and then to edit it, plus the time Slack takes to redraw. The pulsing copy of the waiting emoji is drawn from a copy of its markup that the script remembers (in Tampermonkey storage, per emoji name) whenever a waiting emoji has been on the page, so it also works when the message shows `🤪` and no eye is visible; until one has been seen it uses the emoji's picture from Slack's emoji list (one `emoji.list` call, at most once per page load, and again after a failed attempt), and only if that fails the text `:waiting-for-review:`.
 
 It finds the emoji on the page through the `data-stringify-emoji` attribute Slack puts on them, and counts groups in reading order to know which one you clicked. If a click does nothing, turn on `debug` and look for `cycle` lines in the console.
 
