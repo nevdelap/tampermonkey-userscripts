@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack highlight pinned reviews waiting for you
 // @namespace    https://github.com/nevdelap
-// @version      1.0.9
+// @version      1.0.10
 // @description  Highlights pinned messages from other people that mention you, in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -121,8 +121,8 @@
       [${MARK_ATTR}]::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; box-sizing: border-box;
         border: 2px solid #1d9bd1; border-radius: 8px; }
       :where([${STATIC_ATTR}]) { position: relative; } /* :where() so Slack's own positioning rules win */
-      /* The message list gives the aging badges no room below them, so the line would touch the pills. (The Pins tab has room.) */
-      [data-qa="message_pane"] [${MARK_ATTR}][data-qa="message_container"] .${BADGES_CLASS} { padding-bottom: 6px; }
+      /* The message list and the open thread panel give the aging badges no room below them, so the line would touch the pills. (The Pins tab has room.) */
+      :is([data-qa="message_pane"], [data-qa="threads_flexpane"]) [${MARK_ATTR}][data-qa="message_container"] .${BADGES_CLASS} { padding-bottom: 6px; }
       /* A message touching a highlighted one above it leaves out its top line, so the two share the line below the upper one. */
       [${MARK_ATTR}][${ABOVE_ATTR}]::after { border-top-width: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
       [${MARK_ATTR}][${BELOW_ATTR}]::after { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
