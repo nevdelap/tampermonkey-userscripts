@@ -8,7 +8,7 @@ A Tampermonkey userscript that adds a **Complete** button under each pinned mess
 2. Adds a `:tickdone:` reaction.
 3. Unpins it.
 
-The button appears in the channel's message list, the Pins tab and the thread panel. It sits alongside the badges from [Slack pinned message aging counters](slack-code-review-message-aging.md), and the two scripts work independently.
+The button appears in the channel's message list, the Pins tab and the thread panel. It sits alongside the badges from [Slack pinned message aging counters](slack-code-review-message-aging.md), and with the blue outline from [Slack highlight pinned reviews waiting for you](slack-code-review-highlight-current-users-incoming.md). The scripts work independently.
 
 On **unpinned** messages in the channel list that contain a Gerrit or GitHub link, a **In Review** button does the reverse: it turns any **Merged.** `:thin-tick:` back into `:waiting-for-review:` (a message is never both), adds `:waiting-for-review:` after every Gerrit or GitHub link that does not already have a waiting emoji (`:waiting-for-review:` or `🤪`) right after it, removes your `:tickdone:` reaction if it has one, then pins the message. Gerrit hosts are matched as `gerrit.*` and GitHub as `github.com`; change `reviewLinkHosts` for other hosts. It is not shown in threads or the Pins tab.
 

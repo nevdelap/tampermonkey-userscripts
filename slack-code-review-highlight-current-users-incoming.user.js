@@ -1,0 +1,360 @@
+// ==UserScript==
+// @name         Slack highlight pinned reviews waiting for you
+// @namespace    https://github.com/nevdelap
+// @version      1.0.9
+// @description  Highlights pinned messages from other people that mention you, in a configured channel.
+// @match        https://app.slack.com/client/*
+// @run-at       document-idle
+// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
+// @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-highlight-current-users-incoming.user.js
+// @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-highlight-current-users-incoming.user.js
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// @noframes
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  /* ======================================================================
+   * CONFIGURATION
+   * ====================================================================== */
+  const CONFIG = {
+    // The script does nothing until a channel is set. Open the channel in Slack, then choose
+    // "Set this channel" from the Tampermonkey menu. That saves the IDs in Tampermonkey's storage,
+    // which survives script updates and overrides workspaceId and channelId below.
+    channelName: '',
+    workspaceId: '',
+    channelId: '',
+
+    // Who you are is read from the Slack session in this browser (your member ID), so nothing needs
+    // setting for it to work for whoever is logged in. These are only extras:
+    //   myUserIds: member IDs (U…) that also count as you.
+    //   myNames: names as they read in a mention, without the "@", in any letter case, for mentions
+    //   that carry no ID. Add the name Slack shows beside your own messages too (for example your
+    //   full name), so that your own messages are recognised.
+    myUserIds: [],
+    myNames: [],
+
+    // Messages you posted yourself are never highlighted, whoever they mention.
+    skipOwnMessages: true,
+
+    debounceMs: 250,
+    debug: false,
+  };
+
+  /* ======================================================================
+   * Saved channel (Tampermonkey storage). Survives script updates.
+   * ====================================================================== */
+  const DEFAULT_CHANNEL = { workspaceId: CONFIG.workspaceId, channelId: CONFIG.channelId };
+  const hasStorage = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+
+  function loadSavedChannel() {
+    if (!hasStorage) return;
+    const channelId = GM_getValue('channelId', '');
+    if (!channelId) return;
+    CONFIG.channelId = channelId;
+    CONFIG.workspaceId = GM_getValue('workspaceId', CONFIG.workspaceId);
+  }
+
+  function currentChannelFromUrl() {
+    const m = location.pathname.match(/^\/client\/([^/]+)\/([^/]+)/);
+    return m ? { workspaceId: m[1], channelId: m[2] } : null;
+  }
+
+  function registerMenu() {
+    if (typeof GM_registerMenuCommand !== 'function' || !hasStorage) return;
+    GM_registerMenuCommand('Set this channel', () => {
+      const here = currentChannelFromUrl();
+      if (!here) {
+        alert('Open the channel in Slack first, then choose "Set this channel" again.');
+        return;
+      }
+      GM_setValue('workspaceId', here.workspaceId);
+      GM_setValue('channelId', here.channelId);
+      CONFIG.workspaceId = here.workspaceId;
+      CONFIG.channelId = here.channelId;
+      schedule();
+      alert('Saved. Pinned messages in this channel that ask you to review will now be highlighted.');
+    });
+    GM_registerMenuCommand('Clear saved channel', () => {
+      GM_setValue('workspaceId', '');
+      GM_setValue('channelId', '');
+      CONFIG.workspaceId = DEFAULT_CHANNEL.workspaceId;
+      CONFIG.channelId = DEFAULT_CHANNEL.channelId;
+      schedule();
+      alert('Cleared. The script uses the CONFIG values in the script again.');
+    });
+  }
+
+  /* ======================================================================
+   * Helpers
+   * ====================================================================== */
+  // An attribute, not a class: Slack rewrites the class of its own elements when it redraws them.
+  const MARK_ATTR = 'data-phn-incoming';
+  const ABOVE_ATTR = 'data-phn-above'; // touches a highlighted message above
+  const STATIC_ATTR = 'data-phn-static'; // not positioned by Slack, so the overlay needs it positioned
+  const BELOW_ATTR = 'data-phn-below'; // touches a highlighted message below
+  const STYLE_ID = 'phn-style';
+  const BADGES_CLASS = 'pma-badge'; // the row the aging counters script draws
+  const log = (...args) => { if (CONFIG.debug) console.debug('[slack-code-review-highlight-current-users-incoming]', ...args); };
+
+  function isTargetChannel() {
+    const m = location.pathname.match(/^\/client\/([^/]+)(?:\/([^/]+))?/);
+    if (!m) return false;
+    if (CONFIG.workspaceId && m[1] !== CONFIG.workspaceId) return false;
+    if (CONFIG.channelId) return m[2] === CONFIG.channelId;
+    if (!CONFIG.channelName) return false;
+    const title = document.title.replace(/^[*!\s]+/, '').toLowerCase();
+    return title.startsWith(`${CONFIG.channelName.toLowerCase()} (`);
+  }
+
+  // A plain blue line, which shows on light and dark themes.
+  function injectStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = `
+      /* The line is an overlay on top of the message, because Slack's own message elements cover a line drawn
+         by the message itself at its left and right edges. */
+      [${MARK_ATTR}]::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; box-sizing: border-box;
+        border: 2px solid #1d9bd1; border-radius: 8px; }
+      :where([${STATIC_ATTR}]) { position: relative; } /* :where() so Slack's own positioning rules win */
+      /* The message list gives the aging badges no room below them, so the line would touch the pills. (The Pins tab has room.) */
+      [data-qa="message_pane"] [${MARK_ATTR}][data-qa="message_container"] .${BADGES_CLASS} { padding-bottom: 6px; }
+      /* A message touching a highlighted one above it leaves out its top line, so the two share the line below the upper one. */
+      [${MARK_ATTR}][${ABOVE_ATTR}]::after { border-top-width: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+      [${MARK_ATTR}][${BELOW_ATTR}]::after { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+    `;
+    document.head.appendChild(style);
+  }
+
+  /* ======================================================================
+   * Reading Slack's DOM
+   * ====================================================================== */
+  const MENTION_SELECTOR = '.c-member_slug, [data-stringify-type="mention"], [data-member-id]';
+  const SENDER_SELECTOR = '[data-qa="message_sender_name"], [data-qa="message_sender"]';
+  // Things that carry a member ID without being a mention in the message text.
+  const NOT_A_MENTION = [
+    '[data-qa="reply_bar"]', '.c-avatar', '.c-message_kit__gutter__left', SENDER_SELECTOR,
+    '[data-qa*="reaction"]', '[role="tooltip"]', '[data-qa*="attachment"]',
+  ].join(', ');
+
+  const myNames = () => CONFIG.myNames.map((n) => n.trim().replace(/^@/, '').toLowerCase()).filter(Boolean);
+  const nameOf = (el) => (el.getAttribute('data-stringify-text') || el.textContent || '')
+    .trim().replace(/^@/, '').toLowerCase();
+  const idOf = (el) => el.getAttribute('data-member-id') || el.getAttribute('data-user-id') || '';
+
+  // Your member ID, from the session the Slack web client keeps in localStorage ("localConfig_v2"),
+  // the same place the management script reads its token from. Nothing is sent anywhere. Not found
+  // is remembered for 30 seconds per workspace, with one warning.
+  const ID_RETRY_MS = 30000; // wait before looking again after not finding it
+  const sessionIds = new Map(); // workspace ID in the URL -> { id, at }
+  let warnedNoId = false;
+  function mySessionUserId() {
+    const wsId = (location.pathname.match(/^\/client\/([^/]+)/) || [])[1] || '';
+    const known = sessionIds.get(wsId);
+    if (known && (known.id || Date.now() - known.at < ID_RETRY_MS)) return known.id;
+    let id = '';
+    try {
+      const teams = JSON.parse(localStorage.getItem('localConfig_v2') || '{}').teams || {};
+      const all = Object.values(teams).filter((t) => t && typeof t === 'object');
+      const team = teams[wsId] || all.find((t) => t.enterprise_id === wsId || t.id === wsId) || (all.length === 1 ? all[0] : null);
+      id = (team && (team.user_id || team.userId)) || '';
+    } catch (err) { /* leave it empty */ }
+    sessionIds.set(wsId, { id, at: Date.now() });
+    if (!id && !warnedNoId) {
+      warnedNoId = true;
+      console.warn('[slack-code-review-highlight-current-users-incoming] Could not read your member ID from the Slack session. Add it to myUserIds (and your name to myNames) in CONFIG.');
+    }
+    return id;
+  }
+
+  const myIds = () => [mySessionUserId(), ...CONFIG.myUserIds].filter(Boolean);
+
+  // True when this mention element is you: by member ID, or by name when the mention has no ID.
+  function isMe(mention, names, ids) {
+    const id = idOf(mention);
+    if (id) return ids.includes(id);
+    return names.includes(nameOf(mention));
+  }
+
+  // True when `host` (a message's content) mentions you in the message text.
+  function mentionsMe(host) {
+    const names = myNames();
+    const ids = myIds();
+    return [...host.querySelectorAll(MENTION_SELECTOR)].some((el) => !el.closest(NOT_A_MENTION) && isMe(el, names, ids));
+  }
+
+  // True when the message's sender is you, by member ID or by the name Slack shows. Slack leaves the
+  // sender out of a message that continues a run of messages from one person, so then nothing is
+  // known and it is treated as not yours.
+  function isOwn(container) {
+    if (!CONFIG.skipOwnMessages) return false;
+    const names = myNames();
+    const ids = myIds();
+    return [...container.querySelectorAll(SENDER_SELECTOR)].some((el) => {
+      const id = idOf(el) || el.getAttribute('data-message-sender') || '';
+      return id ? ids.includes(id) : names.includes(nameOf(el));
+    });
+  }
+
+  const ALL_ATTRS = [MARK_ATTR, ABOVE_ATTR, BELOW_ATTR, STATIC_ATTR];
+  const unmark = (el) => {
+    if (!el.hasAttribute(MARK_ATTR)) return;
+    if (el.getAttribute(STATIC_ATTR) === 'inline') el.style.removeProperty('position');
+    ALL_ATTRS.forEach((a) => el.removeAttribute(a));
+  };
+
+  // Marks `target` when `host` is an incoming review for you, otherwise clears the mark.
+  function apply(target, host, container) {
+    const hit = mentionsMe(host) && !isOwn(container);
+    if (hit) {
+      if (target.getAttribute(MARK_ATTR) !== 'true') target.setAttribute(MARK_ATTR, 'true');
+      if (getComputedStyle(target).position === 'static') {
+        target.setAttribute(STATIC_ATTR, 'true');
+        // The attribute rule is weak (so Slack's own rules win). If Slack sets static itself, this inline value wins.
+        if (getComputedStyle(target).position === 'static') {
+          target.style.position = 'relative';
+          target.setAttribute(STATIC_ATTR, 'inline'); // so unmark knows the inline value is ours
+        }
+      }
+    } else if (target.hasAttribute(MARK_ATTR)) {
+      unmark(target);
+    }
+    return hit ? 1 : 0;
+  }
+
+  const isPinned = (c) => c.getAttribute('data-qa-label') === 'pinned' && c.getAttribute('data-qa-placeholder') !== 'true';
+
+  function processContainers(root) {
+    let count = 0;
+    root.querySelectorAll('[data-qa="message_container"]').forEach((container) => {
+      const host = container.querySelector('[data-qa="message_content"]');
+      if (!host) { unmark(container); return; }
+      if (!isPinned(container) || !container.getAttribute('data-msg-ts')) {
+        unmark(container);
+        return;
+      }
+      count += apply(container, host, container);
+    });
+    return count;
+  }
+
+  function processMainList() {
+    const pane = document.querySelector('[data-qa="message_pane"]');
+    return pane ? processContainers(pane) : 0;
+  }
+
+  // Open thread panel: it shows the pinned root message as a message container.
+  function processThreadPane() {
+    let count = 0;
+    document.querySelectorAll('[data-qa="threads_flexpane"]').forEach((panel) => { count += processContainers(panel); });
+    return count;
+  }
+
+  // Pins tab: every item in it is pinned, keyed by "<ts>" or "<channelId>-<ts>".
+  function processPinsTab() {
+    let count = 0;
+    document.querySelectorAll('[data-qa="virtual-list-item"][data-item-key]').forEach((item) => {
+      const m = item.getAttribute('data-item-key').match(/^(?:([A-Z0-9]+)-)?(\d+\.\d+)$/);
+      if (!m || (m[1] && CONFIG.channelId && m[1] !== CONFIG.channelId)) { unmark(item); return; }
+      if (item.querySelector('[data-qa="message_container"]')) { unmark(item); return; } // main list handled elsewhere
+      const host = item.querySelector('[data-qa="message_content"]');
+      if (!host) { unmark(item); return; }
+      count += apply(item, host, item);
+    });
+    return count;
+  }
+
+  // Marks highlighted messages that touch another highlighted message, so the shared edge is drawn
+  // once. The line is drawn inside each message (an outline outside it is clipped by Slack's list).
+  const PANE_SELECTOR = '[data-qa="message_pane"], [data-qa="threads_flexpane"]'; // none for the Pins tab
+  function joinNeighbours() {
+    const marked = [...document.querySelectorAll(`[${MARK_ATTR}]`)];
+    marked.forEach((el) => { el.removeAttribute(ABOVE_ATTR); el.removeAttribute(BELOW_ATTR); });
+    const boxes = marked.map((el) => ({ el, r: el.getBoundingClientRect(), pane: el.closest(PANE_SELECTOR) }));
+    for (const lower of boxes) {
+      const upper = boxes.find((o) => o !== lower
+        && Math.abs(o.r.bottom - lower.r.top) <= 2
+        && o.pane === lower.pane // not a list message with a pane item beside it
+        && o.r.left < lower.r.right && o.r.right > lower.r.left);
+      if (!upper) continue;
+      lower.el.setAttribute(ABOVE_ATTR, 'true');
+      upper.el.setAttribute(BELOW_ATTR, 'true');
+    }
+  }
+
+  // Slack lays rows out again after a pass (images load, the badge row grows), which is a style change
+  // the observer does not see, so the shared edges are worked out once more shortly afterwards.
+  let followUp = null;
+  function joinLater() {
+    clearTimeout(followUp);
+    followUp = setTimeout(() => {
+      observer.disconnect();
+      try { if (isTargetChannel()) joinNeighbours(); } finally { observe(); }
+    }, 600);
+  }
+
+  function clearAll() {
+    document.querySelectorAll(`[${MARK_ATTR}]`).forEach(unmark);
+  }
+
+  /* ======================================================================
+   * Scheduling and observation
+   * ====================================================================== */
+  let observer = null;
+  let timer = null;
+
+  function process() {
+    clearTimeout(timer);
+    timer = null;
+    observer.disconnect(); // our own changes must not re-trigger us
+    try {
+      if (!isTargetChannel()) {
+        clearAll();
+      } else {
+        injectStyle();
+        const counts = `${processMainList()} in list, ${processPinsTab()} in Pins tab, ${processThreadPane()} in thread pane`;
+        joinNeighbours();
+        joinLater();
+        log(`highlighted: ${counts}`);
+      }
+    } catch (err) {
+      console.error('[slack-code-review-highlight-current-users-incoming]', err);
+    } finally {
+      observe();
+    }
+  }
+
+  function schedule() {
+    if (timer !== null) return;
+    timer = setTimeout(process, CONFIG.debounceMs);
+  }
+
+  function observe() {
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function start() {
+    loadSavedChannel();
+    registerMenu();
+    observer = new MutationObserver(schedule);
+    observe();
+    const titleEl = document.querySelector('title');
+    if (titleEl) {
+      new MutationObserver(schedule).observe(titleEl, { childList: true, characterData: true, subtree: true });
+    }
+    window.addEventListener('popstate', schedule);
+    window.addEventListener('resize', schedule);
+    schedule();
+    if (!CONFIG.channelId && !CONFIG.channelName) {
+      console.warn('[slack-code-review-highlight-current-users-incoming] No channel set. Open the channel and choose "Set this channel" in the Tampermonkey menu.');
+    }
+    log('started');
+  }
+
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
+})();

@@ -1,0 +1,69 @@
+# Slack highlight pinned reviews waiting for you
+
+Script: [`slack-code-review-highlight-current-users-incoming.user.js`](../slack-code-review-highlight-current-users-incoming.user.js)
+
+A Tampermonkey userscript that highlights the pinned messages in a Slack channel of your choice that mention you. A pinned message is highlighted when it **mentions you** (for example `@you`) in its text and **was not posted by you**. The highlight is a rounded blue outline around the whole message, in the channel's message list, the Pins tab and the thread panel.
+
+It does one thing and has no buttons. It sits alongside [Slack pinned message aging counters](slack-code-review-message-aging.md) and [Slack code review message management](slack-code-review-message-management.md), and the three scripts work independently.
+
+## Installation
+
+Follow the general steps in the [README](../README.md#installation), using `slack-code-review-highlight-current-users-incoming.user.js`. Then open the channel in Slack in the browser, click the Tampermonkey icon and choose **Set this channel** under this script. The channel is stored separately for each script, so set it here as well as in the other two.
+
+The desktop Slack app is not supported, because it can't run userscripts.
+
+## Configuration
+
+Edits to `CONFIG` are lost when the script updates, so prefer **Set this channel** for the channel. `myNames` and `myUserIds` can only be set in `CONFIG`, so redo them after an update.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `channelName`, `workspaceId`, `channelId` | `''` | As in the other scripts. |
+| `myUserIds` | `[]` | Extra member IDs (`U…`, or `W…` on Enterprise Grid, where a mention can carry the organisation-wide ID instead of the workspace one) that count as you. Your own ID is read from the Slack session in the browser, so this is only needed if that fails (the console then shows a warning). |
+| `myNames` | `[]` | Names as they read in a mention, without the `@`, in any letter case, used for mentions that carry no ID and for recognising your own messages by the sender name Slack shows. Add the name Slack shows beside your own messages (for example your full name). |
+| `skipOwnMessages` | `true` | Never highlight a message you posted yourself. |
+| `debounceMs` | `250` | Batching delay for DOM changes. |
+| `debug` | `false` | Logs to the browser console with the prefix `[slack-code-review-highlight-current-users-incoming]`. |
+
+## How it works
+
+- **Finding messages:** the same `data-*` attributes as the other Slack scripts (`data-qa-label="pinned"` and `data-msg-ts` on message containers, `data-item-key` in the Pins tab). It needs no Slack API token and sends nothing anywhere.
+- **You:** your member ID is read from the Slack session the web client keeps in `localStorage` (`localConfig_v2`, the same place the management script reads its token from), so the script works for whoever is logged in without setting anything. Nothing is sent anywhere. The ID is looked up again after 30 seconds if it was not found, and is kept per workspace.
+- **Mentions:** it looks at the mention elements inside the message text (`.c-member_slug`, or any element marked as a mention or carrying a member ID) and compares the member ID with yours. Anything that carries a member ID without being a mention in the text is skipped: the reply bar, avatars, the sender name, reactions, tooltips and attachments. A mention with no ID is compared by name with `myNames`.
+- **Highlighting:** it sets a `data-phn-incoming` attribute on the message and a style rule draws a 2px rounded line as an overlay (`::after`) on top of the message, inside its edges (a line drawn by the message itself is covered at the left and right by Slack's own message elements in the Pins tab). It is an attribute, not a class, because Slack rewrites the class of its own elements when it redraws them. Two highlighted messages that touch (within 2px, in the same pane) share one line: the lower one leaves out its top line, using `data-phn-above` and `data-phn-below`, which the script sets from the messages' positions on each pass and again 600ms later and on window resize, because Slack can move rows without any change the script sees. Every pass recomputes from what is on screen, so unpinning a message or removing the mention takes the highlight off.
+- **Aging badges:** in the message list (not the thread panel or Pins tab) the aging counters script's pills sit at the very bottom of the message, so a highlighted message gets 6px of space under them (`padding-bottom` on the `pma-badge` row) to keep the line off the pills. The Pins tab already has room. Without the aging script there is no pill row, so nothing is added and the line sits against the message text.
+
+## Limitations
+
+- **Selectors and the session layout can break.** The mention and sender selectors, and the `localStorage` entry that holds your member ID, are not a public API. If Slack changes them, highlights disappear (they do not appear on the wrong messages). Turn on `debug` and re-inspect.
+- **Any mention counts.** It cannot tell a reviewer mention from any other mention of you in the same message.
+- **Your own messages are recognised by the sender's member ID when Slack gives one, otherwise by the name shown, matched against `myNames`.** The sender ID normally makes `myNames` unnecessary. If neither matches (for example Slack shows only a name that is not in `myNames`), your own pinned message that mentions you is highlighted. Slack leaves the name out of a message that continues a run of messages from the same person, so one of your own such messages that mentions you would be highlighted.
+- **Only rendered messages are highlighted.** Slack virtualises the list, so a message scrolled far off-screen is not marked until it renders again.
+- **The thread panel is untested.**
+
+## Manual test checklist
+
+Turn `debug` on if something looks wrong.
+
+**Setup**
+- [ ] Before a channel is set, nothing is highlighted and the console shows the "No channel set" warning.
+- [ ] Open a channel and choose **Set this channel**: a confirmation appears and matching messages are highlighted without a reload.
+- [ ] With nothing set in `CONFIG`, it still highlights messages that mention you, and the console shows no "Could not read your member ID" warning. If it does, add your ID to `myUserIds`.
+- [ ] **Clear saved channel** removes the highlights.
+
+**Highlighting**
+- [ ] A pinned message from someone else that mentions you is highlighted in the channel list and in the Pins tab.
+- [ ] A pinned message from someone else that does not mention you is not highlighted, even if it mentions other people.
+- [ ] An unpinned message that mentions you is not highlighted.
+- [ ] Pin and unpin a mentioning message: the highlight appears and goes within about a second.
+- [ ] A pinned message you posted that mentions you is not highlighted.
+- [ ] Both light and dark themes show the outline and keep the text readable.
+- [ ] The outline is complete on all four sides in the message list and in the Pins tab, with the sides as thick as the top and bottom.
+- [ ] Two highlighted messages one above the other show a single line between them, not a double line.
+- [ ] With the aging counters script on, there is a gap between the pills and the bottom line in the message list, and in the Pins tab.
+- [ ] Make the window narrow so the Pins tab or thread panel covers the message list: highlighted items in the panel and in the list do not lose a line against each other.
+- [ ] A pinned message from someone else that you only replied to in its thread (your avatar in the reply bar, no mention) is not highlighted.
+- [ ] A pinned message from someone else that you pinned (a "Pinned by you" label) but that does not mention you is not highlighted.
+- [ ] After images load or the window is resized, touching messages still show one line, not two.
+- [ ] Edit a message to remove the mention: the highlight goes.
+- [ ] Switching to another channel leaves no highlights behind.
