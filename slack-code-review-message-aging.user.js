@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack pinned message aging counters
 // @namespace    https://github.com/nevdelap
-// @version      1.8.3
+// @version      1.9.1
 // @description  Shows "days since posted" and "days since last reply" badges under pinned messages in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -339,8 +339,15 @@
     host.appendChild(badge); // (re)appends so the badge stays last, below the reply bar
   }
 
+  const THREADS_VIEW = '[data-qa="threads_view"]';
+  // The Threads view has no data-qa-label, but gives a pinned message a class.
+  const isPinnedContainer = (c) => (c.getAttribute('data-qa-label') === 'pinned'
+    || c.classList.contains('c-message_kit__background--labels--pinned'))
+    && c.getAttribute('data-qa-placeholder') !== 'true';
+
   function removeAllBadges(root = document) {
-    root.querySelectorAll(`.${BADGE_CLASS}`).forEach((el) => el.remove());
+    // The Threads view is handled on its own, whatever the page address says.
+    root.querySelectorAll(`.${BADGE_CLASS}`).forEach((el) => { if (!el.closest(THREADS_VIEW)) el.remove(); });
   }
 
   /* ======================================================================
@@ -360,8 +367,7 @@
     let count = 0;
     pane.querySelectorAll('[data-qa="message_container"]').forEach((container) => {
       const host = container.querySelector('[data-qa="message_content"]');
-      const pinned = container.getAttribute('data-qa-label') === 'pinned'
-        && container.getAttribute('data-qa-placeholder') !== 'true';
+      const pinned = isPinnedContainer(container);
       if (!host) return;
 
       const ts = container.getAttribute('data-msg-ts');
@@ -388,8 +394,7 @@
         const host = container.querySelector('[data-qa="message_content"]');
         if (!host) return;
         const ts = container.getAttribute('data-msg-ts');
-        const pinned = container.getAttribute('data-qa-label') === 'pinned'
-          && container.getAttribute('data-qa-placeholder') !== 'true';
+        const pinned = isPinnedContainer(container);
         if (!pinned) {
           host.querySelectorAll(`:scope > .${BADGE_CLASS}`).forEach((el) => el.remove());
           return;
@@ -403,6 +408,38 @@
         upsertBadge(host, `thread:${ts}`, rootTs, lastReplyTs === null ? null : { hasReplies: true, lastReplyTs });
         count++;
       });
+    });
+    return count;
+  }
+
+  // Threads view: the root of each thread, when it is pinned and in the saved channel. The channel
+  // comes from the message (data-msg-channel-id), because the page address has none. The thread's
+  // replies are the other messages in the same list item, so the last reply is the newest of those.
+  function processThreadsView() {
+    const view = document.querySelector(THREADS_VIEW);
+    if (!view) return 0;
+    const wsMatch = location.pathname.match(/^\/client\/([^/]+)/);
+    const inWorkspace = !!wsMatch && (!CONFIG.workspaceId || wsMatch[1] === CONFIG.workspaceId);
+    let count = 0;
+    view.querySelectorAll('[data-qa="message_container"].p-threads_view_root').forEach((container) => {
+      const host = container.querySelector('[data-qa="message_content"]');
+      const ts = container.getAttribute('data-msg-ts');
+      if (!host || !ts) return;
+      const wanted = inWorkspace && CONFIG.channelId && isPinnedContainer(container)
+        && container.getAttribute('data-msg-channel-id') === CONFIG.channelId;
+      if (!wanted) {
+        host.querySelectorAll(`:scope > .${BADGE_CLASS}`).forEach((el) => el.remove());
+        return;
+      }
+      const rootTs = parseFloat(ts);
+      const item = container.closest('[data-qa="virtual-list-item"]'); // the thread's root and replies are in one list item
+      let lastReplyTs = null;
+      if (item) item.querySelectorAll('[data-qa="message_container"].p-threads_view_reply[data-msg-ts]').forEach((o) => {
+        const t = parseFloat(o.getAttribute('data-msg-ts'));
+        if (t > rootTs && (lastReplyTs === null || t > lastReplyTs)) lastReplyTs = t;
+      });
+      upsertBadge(host, `threads-view:${ts}`, rootTs, lastReplyTs === null ? null : { hasReplies: true, lastReplyTs });
+      count++;
     });
     return count;
   }
@@ -445,6 +482,10 @@
         const b = processPinsTab();
         const c = processThreadPane();
         log(`processed: ${a} pinned in list, ${b} in Pins tab, ${c} in thread pane`);
+      }
+      if (document.querySelector(THREADS_VIEW)) {
+        injectStyle();
+        log(`processed: ${processThreadsView()} pinned in Threads view`);
       }
     } catch (err) {
       console.error('[pinned-message-counters]', err);

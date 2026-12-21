@@ -13,6 +13,8 @@ Posted: Today       | Not seen yet
 - Both pills are coloured on the same scale: green for 0–1 days, amber for 2–3 days, red for 4 or more. **Posted** is coloured by how long ago the message was posted, and **Last reply** (or **No replies for N days**) by how long ago the last reply was (or, with no replies, the posted age).
 - Day counts are working days in your local time: weekends and Queensland public holidays are not counted (see "Working days" below). "Today" means since midnight. "Yesterday" means the previous day, and when a weekend or public holiday sits in between, the previous working day is shown by its weekday name instead. A message posted on Friday reads "Friday" on Monday, then "2 working days ago" on Tuesday and so on. A last reply in the past hour shows how long ago it was, for example "Last reply: 12 minutes ago" or "Last reply: just now". Anything from today, or from the previous working day (which reads "Yesterday" or its weekday name), that is more than an hour old shows its local clock time as h:mm AM/PM instead, for example "Last reply: Today at 2:15 PM", "Posted: Yesterday at 9:40 AM" or "Last reply: Friday at 4:05 PM" on a Monday. Anything older shows days only. When a weekend or public holiday sits inside the span, the unit reads "working days" instead, for example "Posted: 2 working days ago" on a Tuesday for a Friday post, or "No replies for 3 working days".
 - Only pinned messages are decorated. Unpinning removes the badges and pinning adds them.
+- The Threads view (the sidebar's Threads) is handled too: the root of each pinned thread from the saved channel gets the badges, with Last reply taken from the newest reply shown under it.
+  It needs the channel ID, so a channel set only by `channelName` does nothing there; choose **Set this channel**. If a root is not inside a list item with its replies, only Posted shows.
 
 It runs entirely in your browser. It needs no Slack API token, OAuth or Slack app, and it sends nothing anywhere. It only reads timestamps from the page Slack has already rendered.
 
@@ -86,6 +88,7 @@ All data comes from stable `data-*` attributes in Slack's rendered DOM, not gene
 | Latest reply time | `data-ts` on `[data-qa="reply_bar_hover_last_reply"]` |
 | Channel (when no `channelId`) | the page title, `<channel-name> (Channel) - …`, ignoring Slack's leading `*` (unread) or `!` (mention) |
 | Pins tab items | `[data-qa="virtual-list-item"][data-item-key=<ts>]`, or `<channelId>-<ts>` for older pins |
+| Threads view | `[data-qa="threads_view"]`, the root `.p-threads_view_root`, its channel from `data-msg-channel-id` (the page address has none), pinned by the class `c-message_kit__background--labels--pinned`, replies `.p-threads_view_reply` in the same list item |
 
 A `MutationObserver` on the page body triggers a debounced pass. The observer is disconnected while the script writes its own badges, so it can't trigger itself, and each message has at most one badge. Slack's virtualised list recycles rows, so every pass recomputes from the row currently on screen.
 
@@ -100,6 +103,7 @@ A `MutationObserver` on the page body triggers a debounced pass. The observer is
 - **Messages are not content-filtered.** Every pinned message in the configured channel is decorated, including pinned announcements that aren't review requests.
 - **Browser only.** Time is measured against your computer's clock and time zone.
 - **Holidays follow the current Queensland rules.** If the Holidays Act changes how a holiday is observed, the script needs updating.
+- **The Threads view is lightly tested.** It was written from the HTML of one pinned and one unpinned thread.
 - **The open thread panel is decorated, but untested.** The pinned root message there gets the badges, found inside `threads_flexpane`. The Last reply is the newest reply rendered in the panel, and if none is rendered only Posted shows. If it does not appear, set `debug: true` and check the console.
 
 ## Manual test checklist

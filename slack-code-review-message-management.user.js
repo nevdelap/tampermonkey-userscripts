@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack code review message management
 // @namespace    https://github.com/nevdelap
-// @version      1.3.15
+// @version      1.4.0
 // @description  Adds "Complete" to your pinned messages in a configured channel (unpins, one bold "Merged. :thin-tick:", adds :tickdone:) and "In Review" to your unpinned messages with Gerrit or GitHub links (pins, bolds the subject line, adds :waiting-for-review: after the links, removes :tickdone:).
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -132,6 +132,17 @@
 
   // The channel ID of the page, for API calls (the URL always has it, even when matching by name).
   const pageChannelId = () => (location.pathname.match(/^\/client\/[^/]+\/([^/]+)/) || [])[1] || '';
+  // The channel of a message. The Threads view has no channel in its address, but its messages carry it.
+  const channelOf = (el) => {
+    const c = el.closest('[data-msg-channel-id]');
+    return (c && c.getAttribute('data-msg-channel-id')) || pageChannelId();
+  };
+  const THREADS_VIEW = '[data-qa="threads_view"]';
+  // True on the Threads view, when the saved channel is in this workspace.
+  const inWorkspace = () => {
+    const m = location.pathname.match(/^\/client\/([^/]+)/);
+    return !!m && (!CONFIG.workspaceId || m[1] === CONFIG.workspaceId);
+  };
 
   function injectStyle() {
     if (document.getElementById(STYLE_ID)) return;
@@ -559,9 +570,8 @@
 
   // True when the message is recent and yours. False while the window is loading (no button yet): the
   // scan re-runs when the load finishes. A message newer than the last load triggers one reload.
-  function isOwn(ts) {
+  function isOwn(ts, channel = pageChannelId()) {
     if (!isRecent(ts)) return false;
-    const channel = pageChannelId();
     let win = windows.get(channel);
     if (!win) {
       win = { own: new Set(), seen: new Set(), fetchedAt: 0, retryAt: 0, loading: false };
@@ -1136,6 +1146,7 @@
     const target0 = event.target;
     if (!target0.closest) return;
     let ts;
+    let channel;
     let target;
     let run;
     let level;
@@ -1145,7 +1156,7 @@
       event.preventDefault();
       event.stopPropagation();
       if (!src) return;
-      ({ ts, target, run } = src);
+      ({ ts, target, run, channel } = src);
     } else {
       const hit = target0.closest('[data-stringify-emoji]');
       if (!hit) return;
@@ -1158,6 +1169,7 @@
       event.preventDefault();
       event.stopPropagation();
       ts = row.dataset.ts;
+      channel = row.dataset.channel || pageChannelId();
       ({ index: target, run, level } = runIndexOf(host, span));
       if (target < 0) return;
     }
@@ -1175,7 +1187,7 @@
       if (recent && !fresh) lastSetLevel.delete(key);
       const start = inFlight ? inFlight.to : fresh ? recent.level : level;
       p = {
-        key, channel: pageChannelId(), ts, target, expect: start, to: start, run, timer: null,
+        key, channel, ts, target, expect: start, to: start, run, timer: null,
         preview: inFlight ? inFlight.preview : null, hidden: inFlight ? inFlight.hidden : new Set(),
       };
       pendingCycles.set(key, p);
@@ -1239,7 +1251,7 @@
   const findAddReaction = (scope) => Array.from(scope.querySelectorAll('[data-qa="add_reaction_button"], .c-reaction_add'))
     .find((b) => !b.closest('[data-qa="message_actions"], .c-message_actions__container, .c-message_actions__group')) || null;
 
-  function ensureButton(host, ts, kind = 'merged') {
+  function ensureButton(host, ts, kind = 'merged', channel = pageChannelId()) {
     host.classList.toggle(CYCLE_CLASS, kind === 'merged'); // the waiting emoji is clickable only in review
     const scope = scopeOf(host);
     // With the aging counters script's badges (Posted, Last reply) present, the button goes inside
@@ -1264,8 +1276,8 @@
     row.dataset.ts = ts;
     row.dataset.kind = kind;
     row.dataset.sig = sig;
+    row.dataset.channel = channel;
     row.setAttribute('data-stringify-ignore', 'true');
-    const channel = pageChannelId();
     for (const spec of specs) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -1287,9 +1299,10 @@
     log('button placed', kind, ts, badges ? 'after the badges' : anchor ? 'after the add reaction button' : 'at the end of the message');
   }
 
+  // The Threads view is left alone: it is handled on its own, whatever the page address says.
   const removeRows = (root = document) => {
-    root.querySelectorAll(`.${ACTIONS_CLASS}`).forEach((el) => el.remove());
-    root.querySelectorAll(`.${CYCLE_CLASS}`).forEach((el) => el.classList.remove(CYCLE_CLASS));
+    root.querySelectorAll(`.${ACTIONS_CLASS}`).forEach((el) => { if (!el.closest(THREADS_VIEW)) el.remove(); });
+    root.querySelectorAll(`.${CYCLE_CLASS}`).forEach((el) => { if (!el.closest(THREADS_VIEW)) el.classList.remove(CYCLE_CLASS); });
   };
   const removeRowsIn = (host) => {
     scopeOf(host).querySelectorAll(`.${ACTIONS_CLASS}`).forEach((el) => el.remove());
@@ -1299,7 +1312,9 @@
   /* ======================================================================
    * Reading Slack's DOM (same attributes as the aging counters script)
    * ====================================================================== */
-  const isPinnedContainer = (c) => c.getAttribute('data-qa-label') === 'pinned'
+  // The Threads view has no data-qa-label, but gives a pinned message a class.
+  const isPinnedContainer = (c) => (c.getAttribute('data-qa-label') === 'pinned'
+    || c.classList.contains('c-message_kit__background--labels--pinned'))
     && c.getAttribute('data-qa-placeholder') !== 'true';
 
   const hasReviewLink = (container) => Array.from(container.querySelectorAll('a[href]'))
@@ -1307,19 +1322,20 @@
 
   // Pinned messages get the Merged button. With `allowPin`, unpinned messages that contain a review
   // link get the In Review button.
-  function decorateContainers(root, allowPin) {
+  function decorateContainers(root, allowPin, accept = () => true) {
     let count = 0;
     root.querySelectorAll('[data-qa="message_container"][data-msg-ts]').forEach((container) => {
       const host = container.querySelector('[data-qa="message_content"]');
       if (!host) return;
       const ts = container.getAttribute('data-msg-ts');
-      if (!isOwn(ts)) {
+      const channel = channelOf(container);
+      if (!accept(container) || !isOwn(ts, channel)) {
         removeRowsIn(host);
       } else if (isPinnedContainer(container)) {
-        ensureButton(host, ts, 'merged');
+        ensureButton(host, ts, 'merged', channel);
         count++;
       } else if (allowPin && container.getAttribute('data-qa-placeholder') !== 'true' && hasReviewLink(container)) {
-        ensureButton(host, ts, 'pin');
+        ensureButton(host, ts, 'pin', channel);
         count++;
       } else {
         removeRowsIn(host);
@@ -1337,6 +1353,15 @@
     let count = 0;
     document.querySelectorAll('[data-qa="threads_flexpane"]').forEach((panel) => { count += decorateContainers(panel, false); });
     return count;
+  }
+
+  // Threads view: the root of each thread (not its replies), when it is in the saved channel. The
+  // channel comes from the message itself, because the page address has none.
+  function processThreadsView() {
+    const view = document.querySelector(THREADS_VIEW);
+    if (!view) return 0;
+    return decorateContainers(view, false, (c) => inWorkspace() && !!CONFIG.channelId
+      && c.classList.contains('p-threads_view_root') && c.getAttribute('data-msg-channel-id') === CONFIG.channelId);
   }
 
   // Pins tab: every item in it is pinned, keyed by "<ts>" or "<channelId>-<ts>".
@@ -1372,6 +1397,11 @@
         injectStyle();
         rememberWaitingEmoji();
         log(`buttons: ${processMainList()} in list, ${processPinsTab()} in Pins tab, ${processThreadPane()} in thread pane`);
+      }
+      if (document.querySelector(THREADS_VIEW)) {
+        injectStyle();
+        rememberWaitingEmoji();
+        log(`buttons: ${processThreadsView()} in Threads view`);
       }
     } catch (err) {
       console.error('[slack-code-review-message-management]', err);

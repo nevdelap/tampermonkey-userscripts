@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         Slack highlight pinned reviews waiting for you
 // @namespace    https://github.com/nevdelap
-// @version      1.0.10
+// @version      1.1.2
 // @description  Highlights pinned messages from other people that mention you, in a configured channel.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
 // @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
-// @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-highlight-current-users-incoming.user.js
-// @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-highlight-current-users-incoming.user.js
+// @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-current-users-incoming-highlight.user.js
+// @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-current-users-incoming-highlight.user.js
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
@@ -98,7 +98,7 @@
   const BELOW_ATTR = 'data-phn-below'; // touches a highlighted message below
   const STYLE_ID = 'phn-style';
   const BADGES_CLASS = 'pma-badge'; // the row the aging counters script draws
-  const log = (...args) => { if (CONFIG.debug) console.debug('[slack-code-review-highlight-current-users-incoming]', ...args); };
+  const log = (...args) => { if (CONFIG.debug) console.debug('[slack-code-review-message-current-users-incoming-highlight]', ...args); };
 
   function isTargetChannel() {
     const m = location.pathname.match(/^\/client\/([^/]+)(?:\/([^/]+))?/);
@@ -122,7 +122,7 @@
         border: 2px solid #1d9bd1; border-radius: 8px; }
       :where([${STATIC_ATTR}]) { position: relative; } /* :where() so Slack's own positioning rules win */
       /* The message list and the open thread panel give the aging badges no room below them, so the line would touch the pills. (The Pins tab has room.) */
-      :is([data-qa="message_pane"], [data-qa="threads_flexpane"]) [${MARK_ATTR}][data-qa="message_container"] .${BADGES_CLASS} { padding-bottom: 6px; }
+      :is([data-qa="message_pane"], [data-qa="threads_flexpane"], [data-qa="threads_view"]) [${MARK_ATTR}][data-qa="message_container"] .${BADGES_CLASS} { padding-bottom: 6px; }
       /* A message touching a highlighted one above it leaves out its top line, so the two share the line below the upper one. */
       [${MARK_ATTR}][${ABOVE_ATTR}]::after { border-top-width: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
       [${MARK_ATTR}][${BELOW_ATTR}]::after { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
@@ -166,7 +166,7 @@
     sessionIds.set(wsId, { id, at: Date.now() });
     if (!id && !warnedNoId) {
       warnedNoId = true;
-      console.warn('[slack-code-review-highlight-current-users-incoming] Could not read your member ID from the Slack session. Add it to myUserIds (and your name to myNames) in CONFIG.');
+      console.warn('[slack-code-review-message-current-users-incoming-highlight] Could not read your member ID from the Slack session. Add it to myUserIds (and your name to myNames) in CONFIG.');
     }
     return id;
   }
@@ -226,14 +226,18 @@
     return hit ? 1 : 0;
   }
 
-  const isPinned = (c) => c.getAttribute('data-qa-label') === 'pinned' && c.getAttribute('data-qa-placeholder') !== 'true';
+  const THREADS_VIEW = '[data-qa="threads_view"]';
+  // The Threads view has no data-qa-label, but gives a pinned message a class.
+  const isPinned = (c) => (c.getAttribute('data-qa-label') === 'pinned'
+    || c.classList.contains('c-message_kit__background--labels--pinned'))
+    && c.getAttribute('data-qa-placeholder') !== 'true';
 
-  function processContainers(root) {
+  function processContainers(root, accept = () => true) {
     let count = 0;
     root.querySelectorAll('[data-qa="message_container"]').forEach((container) => {
       const host = container.querySelector('[data-qa="message_content"]');
       if (!host) { unmark(container); return; }
-      if (!isPinned(container) || !container.getAttribute('data-msg-ts')) {
+      if (!accept(container) || !isPinned(container) || !container.getAttribute('data-msg-ts')) {
         unmark(container);
         return;
       }
@@ -254,6 +258,17 @@
     return count;
   }
 
+  // Threads view: the root of each thread (not its replies), when it is in the saved channel. The
+  // channel comes from the message itself, because the page address has none.
+  function processThreadsView() {
+    const view = document.querySelector(THREADS_VIEW);
+    if (!view) return 0;
+    const wsMatch = location.pathname.match(/^\/client\/([^/]+)/);
+    const inWorkspace = !!wsMatch && (!CONFIG.workspaceId || wsMatch[1] === CONFIG.workspaceId);
+    return processContainers(view, (c) => inWorkspace && !!CONFIG.channelId
+      && c.classList.contains('p-threads_view_root') && c.getAttribute('data-msg-channel-id') === CONFIG.channelId);
+  }
+
   // Pins tab: every item in it is pinned, keyed by "<ts>" or "<channelId>-<ts>".
   function processPinsTab() {
     let count = 0;
@@ -270,7 +285,7 @@
 
   // Marks highlighted messages that touch another highlighted message, so the shared edge is drawn
   // once. The line is drawn inside each message (an outline outside it is clipped by Slack's list).
-  const PANE_SELECTOR = '[data-qa="message_pane"], [data-qa="threads_flexpane"]'; // none for the Pins tab
+  const PANE_SELECTOR = `[data-qa="message_pane"], [data-qa="threads_flexpane"], ${THREADS_VIEW}`; // none for the Pins tab
   function joinNeighbours() {
     const marked = [...document.querySelectorAll(`[${MARK_ATTR}]`)];
     marked.forEach((el) => { el.removeAttribute(ABOVE_ATTR); el.removeAttribute(BELOW_ATTR); });
@@ -291,14 +306,16 @@
   let followUp = null;
   function joinLater() {
     clearTimeout(followUp);
+    if (!document.querySelector(`[${MARK_ATTR}]`)) return;
     followUp = setTimeout(() => {
       observer.disconnect();
-      try { if (isTargetChannel()) joinNeighbours(); } finally { observe(); }
+      try { if (isTargetChannel() || document.querySelector(THREADS_VIEW)) joinNeighbours(); } finally { observe(); }
     }, 600);
   }
 
   function clearAll() {
-    document.querySelectorAll(`[${MARK_ATTR}]`).forEach(unmark);
+    // The Threads view is handled on its own, whatever the page address says.
+    document.querySelectorAll(`[${MARK_ATTR}]`).forEach((el) => { if (!el.closest(THREADS_VIEW)) unmark(el); });
   }
 
   /* ======================================================================
@@ -312,17 +329,22 @@
     timer = null;
     observer.disconnect(); // our own changes must not re-trigger us
     try {
+      let counts = '';
       if (!isTargetChannel()) {
         clearAll();
       } else {
         injectStyle();
-        const counts = `${processMainList()} in list, ${processPinsTab()} in Pins tab, ${processThreadPane()} in thread pane`;
-        joinNeighbours();
-        joinLater();
-        log(`highlighted: ${counts}`);
+        counts = `${processMainList()} in list, ${processPinsTab()} in Pins tab, ${processThreadPane()} in thread pane`;
       }
+      if (document.querySelector(THREADS_VIEW)) {
+        injectStyle();
+        counts += ` ${processThreadsView()} in Threads view`;
+      }
+      joinNeighbours();
+      joinLater();
+      log(`highlighted: ${counts}`);
     } catch (err) {
-      console.error('[slack-code-review-highlight-current-users-incoming]', err);
+      console.error('[slack-code-review-message-current-users-incoming-highlight]', err);
     } finally {
       observe();
     }
@@ -350,7 +372,7 @@
     window.addEventListener('resize', schedule);
     schedule();
     if (!CONFIG.channelId && !CONFIG.channelName) {
-      console.warn('[slack-code-review-highlight-current-users-incoming] No channel set. Open the channel and choose "Set this channel" in the Tampermonkey menu.');
+      console.warn('[slack-code-review-message-current-users-incoming-highlight] No channel set. Open the channel and choose "Set this channel" in the Tampermonkey menu.');
     }
     log('started');
   }

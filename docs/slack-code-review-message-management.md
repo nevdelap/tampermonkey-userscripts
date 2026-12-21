@@ -8,7 +8,7 @@ A Tampermonkey userscript that adds a **Complete** button under each pinned mess
 2. Adds a `:tickdone:` reaction.
 3. Unpins it.
 
-The button appears in the channel's message list, the Pins tab and the thread panel. It sits alongside the badges from [Slack pinned message aging counters](slack-code-review-message-aging.md), and with the blue outline from [Slack highlight pinned reviews waiting for you](slack-code-review-highlight-current-users-incoming.md). The scripts work independently.
+The button appears in the channel's message list, the Pins tab, the thread panel and the Threads view (on the root of a pinned thread from the saved channel, with its channel read from the message). It needs the channel ID, so choose **Set this channel**; a channel set only by `channelName` does nothing there. It sits alongside the badges from [Slack pinned message aging counters](slack-code-review-message-aging.md), and with the blue outline from [Slack highlight pinned reviews waiting for you](slack-code-review-message-current-users-incoming-highlight.md). The scripts work independently.
 
 On **unpinned** messages in the channel list that contain a Gerrit or GitHub link, a **In Review** button does the reverse: it turns any **Merged.** `:thin-tick:` back into `:waiting-for-review:` (a message is never both), adds `:waiting-for-review:` after every Gerrit or GitHub link that does not already have a waiting emoji (`:waiting-for-review:` or `🤪`) right after it, removes your `:tickdone:` reaction if it has one, then pins the message. Gerrit hosts are matched as `gerrit.*` and GitHub as `github.com`; change `reviewLinkHosts` for other hosts. It is not shown in threads or the Pins tab.
 
@@ -54,6 +54,7 @@ Author lookup failures are always logged to the console with the prefix `[slack-
 - Buttons only show on your own messages from the last `maxAgeDays` (14) days, because Slack only lets you edit your own messages and older ones are not of interest. The script loads the authors of that whole window with one `conversations.history` call (a few at most for a busy channel, 200 messages each), plus `auth.test` for your user ID, and remembers them per channel, so buttons appear shortly after the page loads. A message newer than the last load triggers one reload. Messages it cannot load (for example thread replies) get no button. If the lookup fails (for example a passing network or rate-limit error), a warning is logged and it tries again after 30 seconds, so buttons come back without a page reload.
 - It relies on Slack's undocumented session storage layout and on the web API accepting the client token. If Slack changes either, the button shows an alert with the error.
 - Only root messages are handled, not pinned thread replies.
+- The Threads view is lightly tested: it was written from the HTML of one pinned and one unpinned thread.
 - The emoji `thin-tick` and `tickdone` must exist in the workspace.
 - Slack marks the edited message "(edited)".
 
