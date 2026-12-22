@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Slack code review message management
 // @namespace    https://github.com/nevdelap
-// @version      1.4.0
-// @description  Adds "Complete" to your pinned messages in a configured channel (unpins, one bold "Merged. :thin-tick:", adds :tickdone:) and "In Review" to your unpinned messages with Gerrit or GitHub links (pins, bolds the subject line, adds :waiting-for-review: after the links, removes :tickdone:).
+// @version      1.4.2
+// @description  Adds "Complete" to your pinned messages in a configured channel (unpins, one bold "Merged. :thin-tick:", adds :tickdone:) and "In Review" to your unpinned messages with Gerrit, GitHub, Jira or Confluence links (pins, bolds the subject line, adds :waiting-for-review: after the links, removes :tickdone:).
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
 // @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
@@ -44,8 +44,9 @@
     // "In Review" button on unpinned messages: pins the message and adds :waiting-for-review: after
     // every link whose host matches one of these patterns (unless it already has one). The button only
     // shows on messages that have such a link. Gerrit hosts are named gerrit.<something>, as in the
-    // other scripts in this repository.
-    reviewLinkHosts: [/^github\.com$/i, /^gerrit\./i],
+    // other scripts in this repository. Jira and Confluence are matched on Atlassian Cloud
+    // (<something>.atlassian.net) and on hosts named jira.<something> or confluence.<something>.
+    reviewLinkHosts: [/^github\.com$/i, /^gerrit\./i, /\.atlassian\.net$/i, /^jira\./i, /^confluence\./i],
     pinButtonLabel: 'In Review',
     // Beside a link that was completed on its own: puts the waiting emoji back for that link ("Review 2").
     linkReviewLabel: 'Review',
@@ -441,7 +442,7 @@
       || (Array.isArray(el.elements) && hasWaiting(el.elements)));
   }
 
-  // Edit what directly follows the review link number `state.index` (counting every Gerrit or GitHub
+  // Edit what directly follows the review link number `state.index` (counting every Gerrit, GitHub, Jira or Confluence
   // link in the message, in order): the waiting emoji becomes "Merged. :thin-tick:", or with
   // `state.revert` the "Merged. :thin-tick:" becomes the waiting emoji. The link must have the URL the
   // button was drawn for, or the message changed and nothing is edited.
@@ -851,7 +852,7 @@
     return part.textContent.replace(/[\u200b-\u200d\ufeff]/g, '');
   };
 
-  // The Gerrit and GitHub links of a message, in order, each with whether a waiting emoji follows it.
+  // The review links (Gerrit, GitHub, Jira and Confluence) of a message, in order, each with whether a waiting emoji follows it.
   function reviewLinkInfo(host) {
     const attrs = LEVEL_ATTRS();
     const ticks = Array.from(host.querySelectorAll(`[data-stringify-emoji=":${CONFIG.replacementEmoji}:"]`))
@@ -872,15 +873,17 @@
   }
 
   // What identifies a review link on its button: the Gerrit change number (.../+/167746 or .../c/167746)
-  // or the GitHub pull request or issue number (.../pull/123). Falls back to its place in the message.
+  // or the GitHub pull request or issue number (.../pull/123), the Jira issue key (.../browse/ABC-123) or the
+  // Confluence page ID (.../pages/12345). Falls back to its place in the message.
   function reviewNumber(url, index) {
-    const m = url.match(/\/\+\/(\d+)/) || url.match(/\/c\/(\d+)/) || url.match(/\/(?:pull|issues)\/(\d+)/);
+    const m = url.match(/\/\+\/(\d+)/) || url.match(/\/c\/(\d+)/) || url.match(/\/(?:pull|issues)\/(\d+)/)
+      || url.match(/\/browse\/([A-Z][A-Z0-9]*-\d+)/i) || url.match(/\/pages\/(\d+)/);
     return m ? m[1] : String(index + 1);
   }
 
   // The buttons for a pinned message. With one link, or none, a single Complete. With two or more:
   // for each link, Complete N while it is waiting and Review N once it is merged (N is its Gerrit change
-  // or GitHub pull request number), then Complete all while two or more are waiting, or Complete when none is.
+  // number, GitHub pull request number, Jira key or Confluence page ID), then Complete all while two or more are waiting, or Complete when none is.
   function mergedButtons(host) {
     const whole = { label: CONFIG.buttonLabel, link: null, action: 'complete',
       title: 'Unpin, replace the waiting emoji with "Merged." and add the done reaction' };
@@ -1207,7 +1210,7 @@
     merged: { label: () => CONFIG.buttonLabel, run: markMerged, confirm: 'Mark this message as merged, unpin it and react?',
       title: 'Unpin, replace the waiting emoji with "Merged." and add the done reaction' },
     pin: { label: () => CONFIG.pinButtonLabel, run: pinForReview, confirm: 'Pin this message and mark its review links as waiting?',
-      title: 'Pin, and add the waiting emoji after Gerrit and GitHub links that lack it' },
+      title: 'Pin, and add the waiting emoji after Gerrit, GitHub, Jira and Confluence links that lack it' },
   };
 
   const busy = new Set(); // messages with an action in progress
@@ -1317,8 +1320,9 @@
     || c.classList.contains('c-message_kit__background--labels--pinned'))
     && c.getAttribute('data-qa-placeholder') !== 'true';
 
+  // Links in unfurl cards and the like do not count, as in reviewLinkInfo.
   const hasReviewLink = (container) => Array.from(container.querySelectorAll('a[href]'))
-    .some((a) => isReviewUrl(a.href));
+    .some((a) => isReviewUrl(a.href) && !a.closest(`.${ACTIONS_CLASS}, .${BADGES_CLASS}, [data-qa*="reaction"], [data-qa*="attachment"]`));
 
   // Pinned messages get the Merged button. With `allowPin`, unpinned messages that contain a review
   // link get the In Review button.
