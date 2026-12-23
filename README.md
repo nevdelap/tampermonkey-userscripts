@@ -13,6 +13,7 @@ A collection of Tampermonkey userscripts. Each script is a single `*.user.js` fi
 | [`gerrit-render-right-side-html.user.js`](gerrit-render-right-side-html.user.js) | Gerrit | Adds a button that renders the proposed side of an HTML diff in a new tab. | [docs](docs/gerrit-render-right-side-html.md) |
 | [`gerrit-review-checkbox-toggle.user.js`](gerrit-review-checkbox-toggle.user.js) | Gerrit | Press `\` to toggle "Mark as reviewed" on a diff page. | [docs](docs/gerrit-review-checkbox-toggle.md) |
 | [`jenkins-queue-tooltip-fix.user.js`](jenkins-queue-tooltip-fix.user.js) | Jenkins | Un-clips and reformats queue tooltips so they show the Gerrit change subject. | [docs](docs/jenkins-queue-tooltip-fix.md) |
+| [`jira-show-full-description.user.js`](jira-show-full-description.user.js) | Jira | Shows the whole Description of an issue instead of the collapsed one with a "Show full description" button. | [docs](docs/jira-show-full-description.md) |
 
 ## Installation
 
