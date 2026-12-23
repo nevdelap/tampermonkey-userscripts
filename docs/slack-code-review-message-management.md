@@ -4,13 +4,13 @@ Script: [`slack-code-review-message-management.user.js`](../slack-code-review-me
 
 A Tampermonkey userscript that adds a **Complete** button under each pinned message in a Slack channel of your choice (for example `#my-channel`). One click does three things to that message:
 
-1. Replaces each `🤪` (`:zany_face:`) or `:waiting-for-review:` emoji in the message text with **Merged.** followed by `:thin-tick:`.
+1. Replaces each `🤪` (`:zany_face:`) or `:waiting-for-review:` emoji in the message text with **Merged.** followed by `:thin-tick:`, or **Reviewed.** after a Jira or Confluence link (a ticket or page is not merged).
 2. Adds a `:tickdone:` reaction.
 3. Unpins it.
 
 The button appears in the channel's message list, the Pins tab, the thread panel and the Threads view (on the root of a pinned thread from the saved channel, with its channel read from the message). It needs the channel ID, so choose **Set this channel**; a channel set only by `channelName` does nothing there. It sits alongside the badges from [Slack pinned message aging counters](slack-code-review-message-aging.md), and with the blue outline from [Slack highlight pinned reviews waiting for you](slack-code-review-message-current-users-incoming-highlight.md). The scripts work independently.
 
-On **unpinned** messages in the channel list that contain a Gerrit, GitHub, Jira or Confluence link, a **In Review** button does the reverse: it turns any **Merged.** `:thin-tick:` back into `:waiting-for-review:` (a message is never both), adds `:waiting-for-review:` after every review link (Gerrit, GitHub, or any link on `*.atlassian.net`, `jira.*` or `confluence.*`) that does not already have a waiting emoji (`:waiting-for-review:` or `🤪`) right after it, removes your `:tickdone:` reaction if it has one, then pins the message. Gerrit hosts are matched as `gerrit.*`, GitHub as `github.com`, and Jira and Confluence as any link on `*.atlassian.net` (boards, searches and space pages as well as issues and pages), `jira.*` and `confluence.*`; change `reviewLinkHosts` for other hosts. On a message with two or more links, the per-link buttons are numbered by Gerrit change, GitHub pull request or issue number, Jira issue key (`ABC-123`) or Confluence page ID. It is not shown in threads or the Pins tab.
+On **unpinned** messages in the channel list that contain a Gerrit, GitHub, Jira or Confluence link, a **In Review** button does the reverse: it turns any **Merged.** or **Reviewed.** `:thin-tick:` back into `:waiting-for-review:` (a message is never both), adds `:waiting-for-review:` after every review link (Gerrit, GitHub, or any link on `*.atlassian.net`, `jira.*` or `confluence.*`) that does not already have a waiting emoji (`:waiting-for-review:` or `🤪`) right after it, removes your `:tickdone:` reaction if it has one, then pins the message. Gerrit hosts are matched as `gerrit.*`, GitHub as `github.com`, and Jira and Confluence as any link on `*.atlassian.net` (boards, searches and space pages as well as issues and pages), `jira.*` and `confluence.*`; change `reviewLinkHosts` for other hosts. On a message with two or more links, the per-link buttons are numbered by Gerrit change, GitHub pull request or issue number, Jira issue key (`ABC-123`) or Confluence page ID. It is not shown in threads or the Pins tab.
 
 ## Installation
 
@@ -28,11 +28,13 @@ Edits to `CONFIG` are lost when the script updates, so prefer **Set this channel
 | `waitingEmojiNames` | `['waiting-for-review', 'zany_face']` | Emoji names (without colons) to replace. |
 | `waitingUnicode` | `['🤪']` | Literal unicode characters to replace. |
 | `replacementText` | `'Merged.'` | Bold text put where each waiting emoji was (a space and the emoji follow). |
+| `reviewedText` | `'Reviewed.'` | The same, but after a link on one of the `reviewedLinkHosts`. |
+| `reviewedLinkHosts` | `[/\.atlassian\.net$/i, /^jira\./i, /^confluence\./i]` | Link hosts (Jira and Confluence) whose links get `reviewedText` instead of `replacementText` when completed. |
 | `replacementEmoji` | `'thin-tick'` | Emoji put after that text. |
 | `doneReaction` | `'tickdone'` | Reaction added to the message. |
 | `maxAgeDays` | `14` | Only messages posted in the last this-many days get buttons. Older ones, pinned or not, are ignored. |
 | `buttonLabel` | `'Complete'` | Text on the button. |
-| `linkReviewLabel` | `'Review'` | Text on the per-link button that puts a merged link back in review (`Review 167747`). |
+| `linkReviewLabel` | `'Review'` | Text on the per-link button that puts a completed link (merged or reviewed) back in review (`Review 167747`). |
 | `pinButtonLabel` | `'In Review'` | Text on the pin button. |
 | `reviewLinkHosts` | `[/^github\.com$/i, /^gerrit\./i, /\.atlassian\.net$/i, /^jira\./i, /^confluence\./i]` | Link host patterns that get the waiting emoji: GitHub, Gerrit, any link on `*.atlassian.net` (Jira and Confluence, including boards, searches and space pages), and self-hosted `jira.*` and `confluence.*`. |
 | `waitingEmoji` | `'waiting-for-review'` | Emoji added after review links. |
@@ -64,12 +66,13 @@ Author lookup failures are always logged to the console with the prefix `[slack-
 2. Pin a test message with two Gerrit links, each followed by `:waiting-for-review:`. Check the buttons are **Complete** buttons showing each change number, and **Complete all**. Click the second one: only the second link gets `Merged. ✔`, the message stays pinned, and the buttons become a **Complete** and a **Review** for the changes. Click the **Review** button: the waiting emoji is back. Complete both one at a time: after the last, the reaction is added and the pin is gone.
 3. Post an unpinned test message with a Jira link (`.../browse/ABC-123`) and a Confluence link (`.../wiki/spaces/X/pages/12345`). Check it gets **In Review**, and that clicking it pins the message and puts `:waiting-for-review:` after both links. Pinned with two links, the buttons read **Complete ABC-123** and **Complete 12345**.
 4. Pin a test message containing `:waiting-for-review:` and `🤪`, click **Complete**, and check both became `Merged. ✔`, the `:tickdone:` reaction is there and the pin is gone.
-5. Repeat on a message with a link and bold text, and check the formatting is kept.
-6. Click it on a pinned message with no waiting emoji: only the reaction and unpin should happen.
-7. Check that messages from other people, pinned or not, have no button.
-8. Check the button also appears in the Pins tab and in the thread panel.
-9. With the aging script on as well, check the badges and button both show and nothing flickers.
-10. Click a waiting emoji three times quickly: each click shows the next level in place of the emoji, pulsing (two eyes, then 🤪, then one eye again), and no edit is made. Click it twice and wait: one edit, to level 3 from level 1.
+5. Pin a test message with a Gerrit link and a Jira link, each followed by `:waiting-for-review:`. Click **Complete all**: the Gerrit link gets **Merged.** `✔` and the Jira link gets **Reviewed.** `✔`, both bold. Put one back with **Review ABC-123** or **In Review**: the waiting emoji returns for either word. A message with only a Jira link completed with the single **Complete** button reads **Reviewed.** `✔`.
+6. Repeat on a message with a link and bold text, and check the formatting is kept.
+7. Click it on a pinned message with no waiting emoji: only the reaction and unpin should happen.
+8. Check that messages from other people, pinned or not, have no button.
+9. Check the button also appears in the Pins tab and in the thread panel.
+10. With the aging script on as well, check the badges and button both show and nothing flickers.
+11. Click a waiting emoji three times quickly: each click shows the next level in place of the emoji, pulsing (two eyes, then 🤪, then one eye again), and no edit is made. Click it twice and wait: one edit, to level 3 from level 1.
 
 ## One of each
 
@@ -79,15 +82,17 @@ Author lookup failures are always logged to the console with the prefix `[slack-
 
 ## Completing one link at a time
 
-When a pinned message has two or more review links (Gerrit, GitHub, Jira or Confluence), each link gets its own button. A link that is waiting has **Complete 167746**, **Complete 167747** and so on: it turns only the waiting emoji right after that link into **Merged.** `:thin-tick:`, and the message stays pinned. A link that is merged has **Review 167746** and so on, which put the waiting emoji back for that link only. The number is the Gerrit change number, the GitHub pull request or issue number, the Jira issue key (such as `ABC-123`, from `/browse/ABC-123`) or the Confluence page ID (from `/pages/12345`) in the link; if none can be read from the URL, it is the link's place among the message's links. **Complete all** (shown while two or more links are waiting) does everything at once.
+When a pinned message has two or more review links (Gerrit, GitHub, Jira or Confluence), each link gets its own button. A link that is waiting has **Complete 167746**, **Complete 167747** and so on: it turns only the waiting emoji right after that link into **Merged.** `:thin-tick:` (**Reviewed.** for a Jira or Confluence link), and the message stays pinned. A link that is merged has **Review 167746** and so on, which put the waiting emoji back for that link only. The number is the Gerrit change number, the GitHub pull request or issue number, the Jira issue key (such as `ABC-123`, from `/browse/ABC-123`) or the Confluence page ID (from `/pages/12345`) in the link; if none can be read from the URL, it is the link's place among the message's links. **Complete all** (shown while two or more links are waiting) does everything at once.
 
 When the last waiting emoji is merged one link at a time, the `:tickdone:` reaction is added and the message is unpinned, as **Complete all** does. If every link is merged but the message is still pinned, a plain **Complete** finishes it. With one link in the message there is just **Complete**.
 
 If the links in the message no longer match the buttons (the message was edited), nothing is changed and an alert says to reload Slack.
 
-## One Merged per link, and the subject line
+## One Merged. or Reviewed. per link, and the subject line
 
-- **Complete** turns every waiting emoji into its own **Merged.** `:thin-tick:`, so each review link ends up with one. A run with nothing between (two waiting emoji in a row, or a repeated **Merged.** `:thin-tick:`) becomes a single one.
+Messages completed before this feature keep `Merged.` after a Jira or Confluence link; completing again leaves them as they are. The words are only recognised as whole words, so a text that merely ends in "unreviewed." before a tick is not touched.
+
+- **Complete** turns every waiting emoji into its own **Merged.** `:thin-tick:`, so each review link ends up with one. The word depends on the nearest review link before the emoji (a link to a Slack message or another site is not counted): **Reviewed.** after a Jira or Confluence link (see `reviewedLinkHosts`), otherwise **Merged.** (also when no link comes before the emoji). A run with nothing between (two waiting emoji in a row, or a repeated **Merged.** `:thin-tick:`) becomes a single one.
 - **In Review** also checks the first line of the message, which should be a list of people (mentions) followed by a subject, for example `@alice @bob: Fix the load job`. Any part of the subject that is not bold is made bold. The people and a separator such as `:` or `,` are left alone, and only the first line is touched. If the first line has no mention, nothing is bolded, because there is nothing to tell the subject from.
 
 ## Review level
