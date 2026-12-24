@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Slack highlight pinned reviews waiting for you
 // @namespace    https://github.com/nevdelap
-// @version      1.1.2
-// @description  Highlights pinned messages from other people that mention you, in a configured channel.
+// @version      1.2.1
+// @description  Outlines pinned messages in a configured channel: blue when someone else asks you to review, red when you posted them.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
 // @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
@@ -37,8 +37,8 @@
     myUserIds: [],
     myNames: [],
 
-    // Messages you posted yourself are never highlighted, whoever they mention.
-    skipOwnMessages: true,
+    // Pinned messages you posted yourself are outlined in red. false leaves them plain.
+    highlightOwn: true,
 
     debounceMs: 250,
     debug: false,
@@ -92,7 +92,9 @@
    * Helpers
    * ====================================================================== */
   // An attribute, not a class: Slack rewrites the class of its own elements when it redraws them.
-  const MARK_ATTR = 'data-phn-incoming';
+  const MARK_ATTR = 'data-phn-incoming'; // its value is INCOMING (mentions you) or OWN (you posted it)
+  const INCOMING = 'incoming';
+  const OWN = 'own';
   const ABOVE_ATTR = 'data-phn-above'; // touches a highlighted message above
   const STATIC_ATTR = 'data-phn-static'; // not positioned by Slack, so the overlay needs it positioned
   const BELOW_ATTR = 'data-phn-below'; // touches a highlighted message below
@@ -110,16 +112,17 @@
     return title.startsWith(`${CONFIG.channelName.toLowerCase()} (`);
   }
 
-  // A plain blue line, which shows on light and dark themes.
+  // A plain blue line (red for your own), which shows on light and dark themes.
   function injectStyle() {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
       /* The line is an overlay on top of the message, because Slack's own message elements cover a line drawn
-         by the message itself at its left and right edges. */
-      [${MARK_ATTR}]::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; box-sizing: border-box;
+         by the message itself at its left and right edges. z-index 0 keeps it over the message but under the hover toolbar (z-index 1). */
+      [${MARK_ATTR}]::after { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; box-sizing: border-box;
         border: 2px solid #1d9bd1; border-radius: 8px; }
+      [${MARK_ATTR}="${OWN}"]::after { border-color: #e01e5a; }
       :where([${STATIC_ATTR}]) { position: relative; } /* :where() so Slack's own positioning rules win */
       /* The message list and the open thread panel give the aging badges no room below them, so the line would touch the pills. (The Pins tab has room.) */
       :is([data-qa="message_pane"], [data-qa="threads_flexpane"], [data-qa="threads_view"]) [${MARK_ATTR}][data-qa="message_container"] .${BADGES_CLASS} { padding-bottom: 6px; }
@@ -191,10 +194,10 @@
   // sender out of a message that continues a run of messages from one person, so then nothing is
   // known and it is treated as not yours.
   function isOwn(container) {
-    if (!CONFIG.skipOwnMessages) return false;
     const names = myNames();
     const ids = myIds();
-    return [...container.querySelectorAll(SENDER_SELECTOR)].some((el) => {
+    // Not a sender inside a quoted or shared message: that one is someone else's message.
+    return [...container.querySelectorAll(SENDER_SELECTOR)].filter((el) => !el.closest('[data-qa*="attachment"]')).some((el) => {
       const id = idOf(el) || el.getAttribute('data-message-sender') || '';
       return id ? ids.includes(id) : names.includes(nameOf(el));
     });
@@ -207,11 +210,14 @@
     ALL_ATTRS.forEach((a) => el.removeAttribute(a));
   };
 
-  // Marks `target` when `host` is an incoming review for you, otherwise clears the mark.
+  // Marks `target` red when you posted the message, blue when someone else's message mentions you,
+  // otherwise clears the mark. Yours wins when both are true, and with highlightOwn off yours is plain.
   function apply(target, host, container) {
-    const hit = mentionsMe(host) && !isOwn(container);
+    const mine = isOwn(container);
+    const kind = mine ? (CONFIG.highlightOwn ? OWN : '') : (mentionsMe(host) ? INCOMING : '');
+    const hit = kind !== '';
     if (hit) {
-      if (target.getAttribute(MARK_ATTR) !== 'true') target.setAttribute(MARK_ATTR, 'true');
+      if (target.getAttribute(MARK_ATTR) !== kind) target.setAttribute(MARK_ATTR, kind);
       if (getComputedStyle(target).position === 'static') {
         target.setAttribute(STATIC_ATTR, 'true');
         // The attribute rule is weak (so Slack's own rules win). If Slack sets static itself, this inline value wins.
@@ -294,6 +300,7 @@
       const upper = boxes.find((o) => o !== lower
         && Math.abs(o.r.bottom - lower.r.top) <= 2
         && o.pane === lower.pane // not a list message with a pane item beside it
+        && o.el.getAttribute(MARK_ATTR) === lower.el.getAttribute(MARK_ATTR) // two colours do not share a line
         && o.r.left < lower.r.right && o.r.right > lower.r.left);
       if (!upper) continue;
       lower.el.setAttribute(ABOVE_ATTR, 'true');
