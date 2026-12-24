@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         Gerrit Render right-side HTML
 // @namespace    https://github.com/nevdelap
-// @version      1.12.2
+// @version      1.12.3
 // @description  Render the right-hand side of a Gerrit HTML diff in a new tab
 // @match        https://*/*
+// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
 // @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-render-right-side-html.user.js
 // @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-render-right-side-html.user.js
 // @grant        none

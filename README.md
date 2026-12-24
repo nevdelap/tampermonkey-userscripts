@@ -9,6 +9,7 @@ A collection of Tampermonkey userscripts. Each script is a single `*.user.js` fi
 | [`slack-code-review-message-aging.user.js`](slack-code-review-message-aging.user.js) | Slack | Shows how long pinned messages in a configured Slack channel have been waiting for a reply. | [docs](docs/slack-code-review-message-aging.md) |
 | [`slack-code-review-message-management.user.js`](slack-code-review-message-management.user.js) | Slack | Adds Complete (swaps the waiting emoji for "Merged." or, after a Jira or Confluence link, "Reviewed.", reacts, unpins) and In Review (pins, adds the waiting emoji after Gerrit, GitHub, Jira and Confluence links) buttons to messages in a configured channel. | [docs](docs/slack-code-review-message-management.md) |
 | [`slack-code-review-message-current-users-incoming-highlight.user.js`](slack-code-review-message-current-users-incoming-highlight.user.js) | Slack | Outlines pinned messages: blue when someone else mentions you, red when you posted them. | [docs](docs/slack-code-review-message-current-users-incoming-highlight.md) |
+| [`slack-work-around-bugs.user.js`](slack-work-around-bugs.user.js) | Slack | Works around bugs in Slack. First one: disables "Edit message" in the Pins tab, where it fails and leaves Slack stuck. | [docs](docs/slack-work-around-bugs.md) |
 | [`gerrit-hide-abandoned-related-changes.user.js`](gerrit-hide-abandoned-related-changes.user.js) | Gerrit | Hides abandoned changes in the related-changes chain. | [docs](docs/gerrit-hide-abandoned-related-changes.md) |
 | [`gerrit-render-right-side-html.user.js`](gerrit-render-right-side-html.user.js) | Gerrit | Adds a button that renders the proposed side of an HTML diff in a new tab. | [docs](docs/gerrit-render-right-side-html.md) |
 | [`gerrit-review-checkbox-toggle.user.js`](gerrit-review-checkbox-toggle.user.js) | Gerrit | Press `\` to toggle "Mark as reviewed" on a diff page. | [docs](docs/gerrit-review-checkbox-toggle.md) |
@@ -35,7 +36,7 @@ if (!/^ci\.mycompany\.example$/.test(location.hostname)) return;
 
 Edits in the Tampermonkey editor are lost when the script updates itself, so redo the edit after an update, or turn off updates for that script. Tampermonkey's **User matches** setting cannot widen the match here, because the header already matches every https page and the host check is what filters.
 
-The Slack script runs on `app.slack.com`, so it needs no address.
+The Slack scripts run on `app.slack.com`, so they need no address.
 
 **Quick install:** every script has `@downloadURL` set, so you can instead open its raw file on GitHub and click **Install** in Tampermonkey.
 

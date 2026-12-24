@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         Gerrit Hide Abandoned Related Changes
 // @namespace    http://tampermonkey.net/
-// @version      1.0.1
+// @version      1.0.2
 // @description  Hide Abandoned changes in the Gerrit relation chain
 // @author       You
 // @match        https://*/*
+// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
 // @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-hide-abandoned-related-changes.user.js
 // @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-hide-abandoned-related-changes.user.js
 // @grant        none

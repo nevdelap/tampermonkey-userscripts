@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         Jenkins Queue Tooltip Fix
 // @namespace    https://github.com/nevdelap
-// @version      5.0.1
+// @version      5.0.2
 // @description  Un-clip and reformat the Gerrit build-parameter tooltip on Jenkins queue items
 // @match        https://*/*
+// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
 // @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/jenkins-queue-tooltip-fix.user.js
 // @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/jenkins-queue-tooltip-fix.user.js
 // @grant        GM_addStyle
