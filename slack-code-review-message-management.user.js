@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack code review message management
 // @namespace    https://github.com/nevdelap
-// @version      1.5.2
+// @version      1.5.3
 // @description  Adds "Complete" to your pinned messages in a configured channel (unpins, one bold "Merged. :thin-tick:", or "Reviewed. :thin-tick:" after a Jira or Confluence link, adds :tickdone:) and "In Review" to your unpinned messages with Gerrit, GitHub, Jira or Confluence links (pins, bolds the subject line, adds :waiting-for-review: after the links, removes :tickdone:).
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -157,15 +157,15 @@
       .${ACTIONS_CLASS} { display: flex; gap: 6px; margin: 4px 0 2px; }
       .${ACTIONS_CLASS}.${INLINE_CLASS} { display: inline-flex; align-self: center; vertical-align: middle; margin: 0; }
       .${ACTIONS_CLASS} button { cursor: pointer; padding: 0 9px; border-radius: 4px; font: inherit; font-size: 12px;
-        font-weight: 400; line-height: 18px; color: inherit; border: 1px solid rgba(128,128,128,.7);
-        background: rgba(128,128,128,.14); box-shadow: 0 1px 1px rgba(0,0,0,.18); }
-      .${ACTIONS_CLASS} button:hover { background: rgba(128,128,128,.3); }
+        font-weight: 400; line-height: 18px; color: inherit; border: 1px solid rgba(128,128,128,.6);
+        background: transparent; }
+      .${ACTIONS_CLASS} button:hover { background: rgba(128,128,128,.2); }
       .${ACTIONS_CLASS} button:active { box-shadow: none; transform: translateY(1px); }
       .${ACTIONS_CLASS} button:focus-visible { outline: 2px solid #1d9bd1; outline-offset: 1px; }
       .${ACTIONS_CLASS}[data-kind="merged"] button { background: #007a5a; border-color: #007a5a; color: #fff; }
       .${ACTIONS_CLASS}[data-kind="merged"] button:hover { background: #148567; }
-      .${ACTIONS_CLASS}[data-kind="merged"] button[data-action="review"] { background: rgba(128,128,128,.14); border-color: rgba(128,128,128,.7); color: inherit; }
-      .${ACTIONS_CLASS}[data-kind="merged"] button[data-action="review"]:hover { background: rgba(128,128,128,.3); }
+      .${ACTIONS_CLASS}[data-kind="merged"] button[data-action="review"] { background: transparent; border-color: rgba(128,128,128,.6); color: inherit; }
+      .${ACTIONS_CLASS}[data-kind="merged"] button[data-action="review"]:hover { background: rgba(128,128,128,.2); }
       .${ACTIONS_CLASS} button:disabled { cursor: default; opacity: .6; box-shadow: none; transform: none; }
       .${LEVEL_TAG_CLASS} { display: inline; cursor: pointer; }
       .${LEVEL_TAG_CLASS}-zany { font-size: 20px; line-height: 1; }

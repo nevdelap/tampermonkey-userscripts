@@ -73,6 +73,7 @@ Author lookup failures are always logged to the console with the prefix `[slack-
 9. Check the button also appears in the Pins tab and in the thread panel.
 10. With the aging script on as well, check the badges and button both show and nothing flickers.
 11. Click a waiting emoji three times quickly: each click shows the next level in place of the emoji, pulsing (two eyes, then 🤪, then one eye again), and no edit is made. Click it twice and wait: one edit, to level 3 from level 1.
+12. Check the look of the buttons: **In Review** and the per-link **Review** buttons are clear (a thin grey border, no grey fill, a light shade on hover), the same as the **Mark reviewed** button, and **Complete** stays solid green.
 
 ## One of each
 
