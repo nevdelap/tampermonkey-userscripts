@@ -38,7 +38,8 @@ Edits to `CONFIG` are lost when the script updates, so prefer **Set this channel
 
 - **Selectors and the session layout can break.** The mention and sender selectors, and the `localStorage` entry that holds your member ID, are not a public API. If Slack changes them, highlights disappear (they do not appear on the wrong messages). Turn on `debug` and re-inspect.
 - **Any mention counts.** It cannot tell a reviewer mention from any other mention of you in the same message.
-- **Your own messages are recognised by the sender's member ID when Slack gives one, otherwise by the name shown, matched against `myNames`.** The sender ID normally makes `myNames` unnecessary. If neither matches (for example Slack shows only a name that is not in `myNames`), your own pinned message that mentions you is outlined in blue instead of red. Slack leaves the name out of a message that continues a run of messages from the same person, so one of your own such messages is not recognised as yours. It is outlined in blue if it mentions you and not at all if it does not, so red does not cover every message you pinned. A sender inside a quoted or shared message is ignored.
+- **Your own messages are recognised by the sender's member ID when Slack gives one, otherwise by the name shown, matched against `myNames`.** The sender ID normally makes `myNames` unnecessary. If neither matches (for example Slack shows only a name that is not in `myNames`), your own pinned message that mentions you is outlined in blue instead of red. A sender inside a quoted or shared message is ignored.
+- **A message that continues a run from you has no name on it.** Slack leaves the sender off a message that follows another from the same person within a few minutes. The script then uses the sender of the nearest message above it that has one, within the message list or the thread panel. It cannot do this when the message above is not drawn: not yet, or because you scrolled it out of the list (the red goes away until you scroll back), and it does not do it in the Pins tab (its items are a list of separate pins, not a run of messages) or in the Threads view, which mixes many threads in one list. In the Threads view a root message with no sender is not recognised as yours.
 - **Only rendered messages are highlighted.** Slack virtualises the list, so a message scrolled far off-screen is not marked until it renders again.
 - **The thread panel is untested.** The Threads view was written from the HTML of one pinned and one unpinned thread, and has had less testing than the message list.
 
@@ -61,6 +62,8 @@ Turn `debug` on if something looks wrong.
 - [ ] A pinned message you posted is outlined in red, whether or not it mentions anyone, in the channel list, the Pins tab, the thread panel and the Threads view.
 - [ ] A pinned message you posted that mentions you is red, not blue.
 - [ ] Hover a blue and a red message: the toolbar (emoji, reply, and so on) is drawn over the outline, not under it.
+- [ ] Post two pinned review requests in a row within a few minutes (the second has no name shown in the list): both are red, in the message list and in the open thread panel.
+- [ ] A pinned message from someone else that follows another message from that person (no name shown) is not red.
 - [ ] A red message directly above or below a blue one: each keeps its own full line, and two red ones share one line.
 - [ ] With `highlightOwn` set to `false`, your own pinned messages are not outlined.
 - [ ] Both light and dark themes show the outline and keep the text readable.

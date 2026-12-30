@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack highlight pinned reviews waiting for you
 // @namespace    https://github.com/nevdelap
-// @version      1.2.1
+// @version      1.3.0
 // @description  Outlines pinned messages in a configured channel: blue when someone else asks you to review, red when you posted them.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -190,14 +190,34 @@
     return [...host.querySelectorAll(MENTION_SELECTOR)].some((el) => !el.closest(NOT_A_MENTION) && isMe(el, names, ids));
   }
 
-  // True when the message's sender is you, by member ID or by the name Slack shows. Slack leaves the
-  // sender out of a message that continues a run of messages from one person, so then nothing is
-  // known and it is treated as not yours.
+  // The sender elements of a message, leaving out a quoted or shared message inside it (that one is
+  // someone else's message).
+  const sendersOf = (container) => [...container.querySelectorAll(SENDER_SELECTOR)].filter((el) => !el.closest('[data-qa*="attachment"]'));
+
+  // Slack leaves the sender out of a message that continues a run of messages from one person, so the
+  // author is the one shown on the nearest message above that has one. Only in the message list and the
+  // thread panel, and only through messages drawn in them: if the run starts above what is drawn, nothing
+  // is known. A placeholder in between stops the search.
+  function senderContainer(container) {
+    if (sendersOf(container).length) return container;
+    if (container.getAttribute('data-qa') !== 'message_container') return null;
+    const scope = container.closest(PANE_SELECTOR);
+    if (!scope || scope.matches(THREADS_VIEW)) return null; // the Threads view mixes many threads in one list
+    const all = [...scope.querySelectorAll('[data-qa="message_container"]')];
+    for (let i = all.indexOf(container) - 1; i >= 0; i--) {
+      if (all[i].getAttribute('data-qa-placeholder') === 'true') return null;
+      if (sendersOf(all[i]).length) return all[i];
+    }
+    return null;
+  }
+
+  // True when the message's sender is you, by member ID or by the name Slack shows.
   function isOwn(container) {
+    const owner = senderContainer(container);
+    if (!owner) return false;
     const names = myNames();
     const ids = myIds();
-    // Not a sender inside a quoted or shared message: that one is someone else's message.
-    return [...container.querySelectorAll(SENDER_SELECTOR)].filter((el) => !el.closest('[data-qa*="attachment"]')).some((el) => {
+    return sendersOf(owner).some((el) => {
       const id = idOf(el) || el.getAttribute('data-message-sender') || '';
       return id ? ids.includes(id) : names.includes(nameOf(el));
     });
