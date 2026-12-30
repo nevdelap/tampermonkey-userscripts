@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack code review message management
 // @namespace    https://github.com/nevdelap
-// @version      1.5.1
+// @version      1.5.2
 // @description  Adds "Complete" to your pinned messages in a configured channel (unpins, one bold "Merged. :thin-tick:", or "Reviewed. :thin-tick:" after a Jira or Confluence link, adds :tickdone:) and "In Review" to your unpinned messages with Gerrit, GitHub, Jira or Confluence links (pins, bolds the subject line, adds :waiting-for-review: after the links, removes :tickdone:).
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -57,7 +57,7 @@
     waitingEmoji: 'waiting-for-review',
 
     // Only messages posted in the last this-many days get buttons.
-    maxAgeDays: 14,
+    maxAgeDays: 30,
 
     buttonLabel: 'Complete',
     // Ask "OK?" before doing anything.
@@ -564,8 +564,8 @@
 
   /* ---- Only your own recent messages get buttons ---- */
   // Slack only lets you edit your own messages, and only messages from the last CONFIG.maxAgeDays days
-  // are considered. The authors of that whole window are loaded with one call (a few at most), not one
-  // call per message, and remembered per channel.
+  // are considered. The authors of that whole window are loaded once (a few calls at most), then only
+  // what is new is added, not one call per message, and remembered per channel.
   const LOOKUP_RETRY_MS = 30000; // wait before trying a failed author lookup again
   let myUserId = null;
   const windows = new Map(); // channel -> { own: Set of ts, seen: Set of ts, fetchedAt, loading }
@@ -578,13 +578,21 @@
   const cutoffTs = () => Date.now() / 1000 - CONFIG.maxAgeDays * 86400;
   const isRecent = (ts) => parseFloat(ts) >= cutoffTs();
 
+  // The first load reads the whole window. Later loads (a new message was drawn) read only what is newer
+  // than the last load, less a margin for the difference between this clock and Slack's, and add it to
+  // what is already known, so a new message costs one call and not up to ten.
+  const RELOAD_MARGIN_S = 120;
+
   async function loadWindow(channel, win) {
     const me = await getMyUserId();
-    const own = new Set();
-    const seen = new Set();
+    const startedAt = Date.now();
+    const incremental = win.fetchedAt > 0;
+    const own = incremental ? win.own : new Set();
+    const seen = incremental ? win.seen : new Set();
+    const oldest = incremental ? Math.max(cutoffTs(), win.fetchedAt / 1000 - RELOAD_MARGIN_S) : cutoffTs();
     let cursor = '';
-    for (let page = 0; page < 10; page++) { // 10 x 200 messages is far more than two weeks of one channel
-      const params = { channel, oldest: String(cutoffTs()), limit: '200' };
+    for (let page = 0; page < 10; page++) { // 10 x 200 messages caps how far back the first load reaches
+      const params = { channel, oldest: String(oldest), limit: '200' };
       if (cursor) params.cursor = cursor;
       const data = await slackApi('conversations.history', params);
       (data.messages || []).forEach((m) => {
@@ -596,7 +604,7 @@
     }
     win.own = own;
     win.seen = seen;
-    win.fetchedAt = Date.now();
+    win.fetchedAt = startedAt; // from when the load began, so a message posted during it is not missed
     win.retryAt = 0;
   }
 

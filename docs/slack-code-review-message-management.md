@@ -32,7 +32,7 @@ Edits to `CONFIG` are lost when the script updates, so prefer **Set this channel
 | `reviewedLinkHosts` | `[/\.atlassian\.net$/i, /^jira\./i, /^confluence\./i]` | Link hosts (Jira and Confluence) whose links get `reviewedText` instead of `replacementText` when completed. |
 | `replacementEmoji` | `'thin-tick'` | Emoji put after that text. |
 | `doneReaction` | `'tickdone'` | Reaction added to the message. |
-| `maxAgeDays` | `14` | Only messages posted in the last this-many days get buttons. Older ones, pinned or not, are ignored. |
+| `maxAgeDays` | `30` | Only messages posted in the last this-many days get buttons. Older ones, pinned or not, are ignored. |
 | `buttonLabel` | `'Complete'` | Text on the button. |
 | `linkReviewLabel` | `'Review'` | Text on the per-link button that puts a completed link (merged or reviewed) back in review (`Review 167747`). |
 | `pinButtonLabel` | `'In Review'` | Text on the pin button. |
@@ -53,7 +53,7 @@ Author lookup failures are always logged to the console with the prefix `[slack-
 
 ## Limitations
 
-- Buttons only show on your own messages from the last `maxAgeDays` (14) days, because Slack only lets you edit your own messages and older ones are not of interest. The script loads the authors of that whole window with one `conversations.history` call (a few at most for a busy channel, 200 messages each), plus `auth.test` for your user ID, and remembers them per channel, so buttons appear shortly after the page loads. A message newer than the last load triggers one reload. Messages it cannot load (for example thread replies) get no button. If the lookup fails (for example a passing network or rate-limit error), a warning is logged and it tries again after 30 seconds, so buttons come back without a page reload.
+- Buttons only show on your own messages from the last `maxAgeDays` (30) days, because Slack only lets you edit your own messages and older ones are not of interest. The script loads the authors of that whole window once per channel, with up to 10 `conversations.history` calls of 200 messages each (a channel with more than 2000 messages in the window would miss its oldest ones, so on a very busy channel lower `maxAgeDays`; the same cap applies to a reload after a long gap, such as a laptop asleep overnight on a very busy channel), plus `auth.test` for your user ID, and remembers them per channel, so buttons appear shortly after the page loads. A message newer than the last load triggers one reload, which asks only for what is newer than the last load (less two minutes for clock differences) and adds it to what is known, so a new message costs one call, not a reload of the whole window. Messages it cannot load (for example thread replies) get no button. If the lookup fails (for example a passing network or rate-limit error), a warning is logged and it tries again after 30 seconds, so buttons come back without a page reload.
 - It relies on Slack's undocumented session storage layout and on the web API accepting the client token. If Slack changes either, the button shows an alert with the error.
 - Only root messages are handled, not pinned thread replies.
 - The Threads view is lightly tested: it was written from the HTML of one pinned and one unpinned thread.
