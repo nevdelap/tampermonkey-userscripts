@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack highlight pinned reviews waiting for you
 // @namespace    https://github.com/nevdelap
-// @version      1.3.0
+// @version      1.3.2
 // @description  Outlines pinned messages in a configured channel: blue when someone else asks you to review, red when you posted them.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -98,6 +98,7 @@
   const ABOVE_ATTR = 'data-phn-above'; // touches a highlighted message above
   const STATIC_ATTR = 'data-phn-static'; // not positioned by Slack, so the overlay needs it positioned
   const BELOW_ATTR = 'data-phn-below'; // touches a highlighted message below
+  const READY_ATTR = 'data-phn-ready'; // the layout around it has settled, so its line can show
   const STYLE_ID = 'phn-style';
   const BADGES_CLASS = 'pma-badge'; // the row the aging counters script draws
   const log = (...args) => { if (CONFIG.debug) console.debug('[slack-code-review-message-current-users-incoming-highlight]', ...args); };
@@ -121,8 +122,11 @@
       /* The line is an overlay on top of the message, because Slack's own message elements cover a line drawn
          by the message itself at its left and right edges. z-index 0 keeps it over the message but under the hover toolbar (z-index 1). */
       [${MARK_ATTR}]::after { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; box-sizing: border-box;
-        border: 2px solid #1d9bd1; border-radius: 8px; }
+        border: 2px solid #1d9bd1; border-radius: 8px; opacity: 1; transition: opacity 250ms ease-in; }
       [${MARK_ATTR}="${OWN}"]::after { border-color: #e01e5a; }
+      /* Invisible until the layout has settled, so two touching messages are never drawn with a line each (a double line) before they are joined. It then fades in. */
+      [${MARK_ATTR}]:not([${READY_ATTR}])::after { opacity: 0; transition: none; }
+      @media (prefers-reduced-motion: reduce) { [${MARK_ATTR}]::after { transition: none; } }
       :where([${STATIC_ATTR}]) { position: relative; } /* :where() so Slack's own positioning rules win */
       /* The message list and the open thread panel give the aging badges no room below them, so the line would touch the pills. (The Pins tab has room.) */
       :is([data-qa="message_pane"], [data-qa="threads_flexpane"], [data-qa="threads_view"]) [${MARK_ATTR}][data-qa="message_container"] .${BADGES_CLASS} { padding-bottom: 6px; }
@@ -223,7 +227,7 @@
     });
   }
 
-  const ALL_ATTRS = [MARK_ATTR, ABOVE_ATTR, BELOW_ATTR, STATIC_ATTR];
+  const ALL_ATTRS = [MARK_ATTR, ABOVE_ATTR, BELOW_ATTR, STATIC_ATTR, READY_ATTR];
   const unmark = (el) => {
     if (!el.hasAttribute(MARK_ATTR)) return;
     if (el.getAttribute(STATIC_ATTR) === 'inline') el.style.removeProperty('position');
@@ -340,6 +344,57 @@
     }, 600);
   }
 
+  // A new highlight stays hidden until the layout has stopped moving: when a channel loads, Slack is
+  // still placing list items and the aging pills still change heights, so two messages that will touch
+  // are not touching yet, and would each show a full line (a double line) until they are joined. The
+  // shared edges are worked out every SETTLE_TICK_MS, and the lines show once two ticks in a row see
+  // every highlighted message in the same place, or after SETTLE_MAX_MS whatever happens.
+  const SETTLE_TICK_MS = 100;
+  const SETTLE_MAX_MS = 1500;
+  const UNREADY = `[${MARK_ATTR}]:not([${READY_ATTR}])`;
+  let settleTimer = null;
+  let settleSince = 0;
+  let lastLayout = '';
+
+  // Each highlighted message's size and its gap to the one before it in the same pane. Scrolling moves
+  // every message by the same amount and changes none of these, so it does not count as "still moving".
+  function layoutOfMarked() {
+    const previous = new Map(); // pane -> rect of the last highlighted message seen in it
+    return [...document.querySelectorAll(`[${MARK_ATTR}]`)].map((el) => {
+      const r = el.getBoundingClientRect();
+      const pane = el.closest(PANE_SELECTOR);
+      const before = previous.get(pane);
+      previous.set(pane, r);
+      return [r.width, r.height, before ? r.top - before.bottom : 'first'].map((v) => (typeof v === 'number' ? Math.round(v) : v)).join(',');
+    }).join(';');
+  }
+
+  // If anything goes wrong in working out the shared edges, the outlines show rather than stay hidden.
+  const showAll = () => document.querySelectorAll(UNREADY).forEach((el) => el.setAttribute(READY_ATTR, 'true'));
+
+  function settleTick() {
+    settleTimer = null;
+    if (!document.querySelector(UNREADY)) return;
+    observer.disconnect();
+    try {
+      joinNeighbours();
+      const layout = layoutOfMarked();
+      if (layout === lastLayout || Date.now() - settleSince > SETTLE_MAX_MS) showAll();
+      lastLayout = layout;
+    } catch (err) {
+      console.error('[slack-code-review-message-current-users-incoming-highlight]', err);
+      showAll();
+    } finally { observe(); }
+    if (document.querySelector(UNREADY)) settleTimer = setTimeout(settleTick, SETTLE_TICK_MS);
+  }
+
+  function settleSoon() {
+    if (settleTimer !== null || !document.querySelector(UNREADY)) return;
+    settleSince = Date.now();
+    lastLayout = '';
+    settleTimer = setTimeout(settleTick, SETTLE_TICK_MS);
+  }
+
   function clearAll() {
     // The Threads view is handled on its own, whatever the page address says.
     document.querySelectorAll(`[${MARK_ATTR}]`).forEach((el) => { if (!el.closest(THREADS_VIEW)) unmark(el); });
@@ -369,9 +424,11 @@
       }
       joinNeighbours();
       joinLater();
+      settleSoon();
       log(`highlighted: ${counts}`);
     } catch (err) {
       console.error('[slack-code-review-message-current-users-incoming-highlight]', err);
+      showAll();
     } finally {
       observe();
     }
