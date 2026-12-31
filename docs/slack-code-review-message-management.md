@@ -4,7 +4,7 @@ Script: [`slack-code-review-message-management.user.js`](../slack-code-review-me
 
 A Tampermonkey userscript that adds a **Complete** button under each pinned message in a Slack channel of your choice (for example `#my-channel`). One click does three things to that message:
 
-1. Replaces each `🤪` (`:zany_face:`) or `:waiting-for-review:` emoji in the message text with **Merged.** followed by `:thin-tick:`, or **Reviewed.** after a Jira or Confluence link (a ticket or page is not merged).
+1. Replaces each `🤪` (`:zany_face:`), `:claude:` or `:waiting-for-review:` emoji in the message text with **Merged.** followed by `:thin-tick:`, or **Reviewed.** after a Jira or Confluence link (a ticket or page is not merged).
 2. Adds a `:tickdone:` reaction.
 3. Unpins it.
 
@@ -25,7 +25,7 @@ Edits to `CONFIG` are lost when the script updates, so prefer **Set this channel
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `channelName`, `workspaceId`, `channelId` | `''` | As in the aging script. |
-| `waitingEmojiNames` | `['waiting-for-review', 'zany_face']` | Emoji names (without colons) to replace. |
+| `waitingEmojiNames` | `['waiting-for-review', 'zany_face', 'claude']` | Emoji names (without colons) to replace. |
 | `waitingUnicode` | `['🤪']` | Literal unicode characters to replace. |
 | `replacementText` | `'Merged.'` | Bold text put where each waiting emoji was (a space and the emoji follow). |
 | `reviewedText` | `'Reviewed.'` | The same, but after a link on one of the `reviewedLinkHosts`. |
@@ -73,7 +73,10 @@ Author lookup failures are always logged to the console with the prefix `[slack-
 9. Check the button also appears in the Pins tab and in the thread panel.
 10. With the aging script on as well, check the badges and button both show and nothing flickers.
 11. Click a waiting emoji three times quickly: each click shows the next level in place of the emoji, pulsing (two eyes, then 🤪, then one eye again), and no edit is made. Click it twice and wait: one edit, to level 3 from level 1.
-12. Check the look of the buttons: **In Review** and the per-link **Review** buttons are clear (a thin grey border, no grey fill, a light shade on hover), the same as the **Mark reviewed** button, and **Complete** stays solid green.
+12. Write a pinned message with two review links, each followed by a description and then the waiting emoji at the end of its line (not straight after the link): both get a **Complete N** button, and each one changes only its own emoji. **Review N** puts that link's emoji back, after the description.
+13. A link with another review link, or a line break and some description, between it and a waiting emoji gets no button for that emoji.
+14. A link followed by `:claude:` gets its own **Complete N** button, and Complete turns it into **Merged.** and the tick. Clicking a waiting emoji on your own pinned message cycles one eye, two eyes, `🤪`, `:claude:`, then back to one eye. A Confluence short link (`/wiki/x/RgCgY`) is labelled by its code (`RgCgY`, same case as in the link), not by its place in the message.
+15. Check the look of the buttons: **In Review** and the per-link **Review** buttons are clear (a thin grey border, no grey fill, a light shade on hover), the same as the **Mark reviewed** button, and **Complete** stays solid green.
 
 ## One of each
 
@@ -83,11 +86,22 @@ Author lookup failures are always logged to the console with the prefix `[slack-
 
 ## Completing one link at a time
 
-When a pinned message has two or more review links (Gerrit, GitHub, Jira or Confluence), each link gets its own button. A link that is waiting has **Complete 167746**, **Complete 167747** and so on: it turns only the waiting emoji right after that link into **Merged.** `:thin-tick:` (**Reviewed.** for a Jira or Confluence link), and the message stays pinned. A link that is merged has **Review 167746** and so on, which put the waiting emoji back for that link only. The number is the Gerrit change number, the GitHub pull request or issue number, the Jira issue key (such as `ABC-123`, from `/browse/ABC-123`) or the Confluence page ID (from `/pages/12345`) in the link; if none can be read from the URL, it is the link's place among the message's links. **Complete all** (shown while two or more links are waiting) does everything at once.
+When a pinned message has two or more review links (Gerrit, GitHub, Jira or Confluence), each link gets its own button. A link that is waiting has **Complete 167746**, **Complete 167747** and so on: it turns only that link's waiting emoji into **Merged.** `:thin-tick:` (**Reviewed.** for a Jira or Confluence link), and the message stays pinned. A link that is merged has **Review 167746** and so on, which put the waiting emoji back for that link only. The number is the Gerrit change number, the GitHub pull request or issue number, the Jira issue key (such as `ABC-123`, from `/browse/ABC-123`) the Confluence page ID (from `/pages/12345`) or short link code (`RgCgY`, from `/wiki/x/RgCgY`, in the same case as in the link) in the link; if none can be read from the URL, it is the link's place among the message's links. **Complete all** (shown while two or more links are waiting) does everything at once.
 
 When the last waiting emoji is merged one link at a time, the `:tickdone:` reaction is added and the message is unpinned, as **Complete all** does. If every link is merged but the message is still pinned, a plain **Complete** finishes it. With one link in the message there is just **Complete**.
 
 If the links in the message no longer match the buttons (the message was edited), nothing is changed and an alert says to reload Slack.
+
+### Which emoji belongs to which link
+
+A link's waiting emoji usually comes straight after it (`link :waiting-for-review:`), but it may also come after a description on the same line (`link Adds the summary job. :waiting-for-review:`). The emoji belongs to the **nearest review link before it**, when **no other review link and no line break are between them** (and, in a bulleted list, they are in the same list item). So in a message like
+
+```
+Merge 3rd. <gerrit link> Adds the summary job, which fails. :waiting-for-review:
+Merge 2nd. <gerrit link> Makes the summary model filterable. :waiting-for-review:
+```
+
+each link has its own **Complete 166751** and **Complete 166899**. A waiting emoji with a line break and some other text between it and a link, or another review link, does not belong to that link. (An emoji that is the only thing on the next line, with nothing at all between, still counts as straight after the link.) A link in a quote or code block does not take an emoji from the next block. The **In Review** button does not add a second waiting emoji to a link that already has one on its line. If a link has its own emoji straight after it and a second waiting emoji later on the same line, both count as that link's: **Complete N** changes the one straight after it first and, pressed again, the later one, and **Review N** shows only when both are done. **Complete all**, and **In Review** on a whole message, change every waiting emoji (or every **Merged.** tick) in the message, wherever it is.
 
 ## One Merged. or Reviewed. per link, and the subject line
 
@@ -105,8 +119,11 @@ On one of your own pinned (in review) messages, click a waiting emoji to cycle t
 | `:waiting-for-review:` | A normal review. |
 | `:waiting-for-review::waiting-for-review:` | A more thorough review. |
 | `🤪` | A sanity check. |
+| `:claude:` | Review it with Claude. |
 
-Each click moves to the next one and wraps from `🤪` back to one. Clicks are debounced: each click shows at once, pulsing in place of the real emoji, what the message will look like (one eye, two eyes or `🤪`), and the message is edited once, `cycleDebounceMs` (1 second) after your last click, going straight to the level you ended on. If you click all the way round to where you started, nothing is changed. When a message has a waiting emoji after each of several links, each group is cycled on its own: the group you click. The pointer turns into a hand over the emoji only on messages where this works. Clicks on the emoji in the reactions bar are ignored.
+A `:claude:` anywhere in one of your pinned messages counts as a waiting emoji, so **Complete** turns it into **Merged.** too, even if you only used it as decoration.
+
+Each click moves to the next one and wraps from `:claude:` back to one. Clicks are debounced: each click shows at once, pulsing in place of the real emoji, what the message will look like (one eye, two eyes, `🤪` or `:claude:`), and the message is edited once, `cycleDebounceMs` (1 second) after your last click, going straight to the level you ended on. If you click all the way round to where you started, nothing is changed. When a message has a waiting emoji after each of several links, each group is cycled on its own: the group you click. The pointer turns into a hand over the emoji only on messages where this works. Clicks on the emoji in the reactions bar are ignored.
 
 Clicks made while an edit is going through carry on from the level that edit is setting; click the pulsing emoji to carry on. The pulse stops, and the real emoji come back, when Slack has redrawn the message with the new level, or at most about 3 seconds after the change was accepted (it also stops when the change fails, and an alert appears). The change takes two calls to Slack, to read the message and then to edit it, plus the time Slack takes to redraw. The pulsing copy of the waiting emoji is drawn from a copy of its markup that the script remembers (in Tampermonkey storage, per emoji name) whenever a waiting emoji has been on the page, so it also works when the message shows `🤪` and no eye is visible; until one has been seen it uses the emoji's picture from Slack's emoji list (one `emoji.list` call, at most once per page load, and again after a failed attempt), and only if that fails the text `:waiting-for-review:`.
 

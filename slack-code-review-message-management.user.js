@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Slack code review message management
 // @namespace    https://github.com/nevdelap
-// @version      1.5.3
+// @version      1.7.0
 // @description  Adds "Complete" to your pinned messages in a configured channel (unpins, one bold "Merged. :thin-tick:", or "Reviewed. :thin-tick:" after a Jira or Confluence link, adds :tickdone:) and "In Review" to your unpinned messages with Gerrit, GitHub, Jira or Confluence links (pins, bolds the subject line, adds :waiting-for-review: after the links, removes :tickdone:).
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
@@ -31,7 +31,7 @@
     channelId: '',
 
     // Emoji that mean "waiting for review". Each one in the message is replaced by `replacement`.
-    waitingEmojiNames: ['waiting-for-review', 'zany_face'], // :zany_face: is the unicode 🤪
+    waitingEmojiNames: ['waiting-for-review', 'zany_face', 'claude'], // :zany_face: is the unicode 🤪; :claude: asks for a review with Claude
     waitingUnicode: ['🤪'],
 
     // The message text that takes the place of each waiting emoji: text, then an emoji.
@@ -403,7 +403,8 @@
         return;
       }
       out.push(el);
-      if (el.type === 'link' && isReviewUrl(el.url) && !followedByWaiting(elements[i + 1], elements[i + 2])) {
+      if (el.type === 'link' && isReviewUrl(el.url) && !followedByWaiting(elements[i + 1], elements[i + 2])
+        && attachedWaiting(elements, i) < 0) {
         out.push({ type: 'text', text: ' ' }, { type: 'emoji', name: CONFIG.waitingEmoji });
         changed = true;
       }
@@ -414,9 +415,12 @@
   // Same on the mrkdwn text, where links look like <url> or <url|label>.
   function addWaitingToText(text) {
     const waitingRe = new RegExp(`^\\s*(?::(?:${CONFIG.waitingEmojiNames.join('|')}):|${CONFIG.waitingUnicode.join('|')})`);
+    const anyWaitingRe = new RegExp(`:(?:${CONFIG.waitingEmojiNames.join('|')}):`); // as in the blocks, a typed emoji after a description is not counted
     return text.replace(/<(https?:[^|>]+)(?:\|[^>]*)?>/g, (match, url, offset) => {
       if (!isReviewUrl(url)) return match;
-      return waitingRe.test(text.slice(offset + match.length)) ? match : `${match} :${CONFIG.waitingEmoji}:`;
+      const end = offset + match.length;
+      // Already waiting: directly after the link, or after a description on the same line.
+      return waitingRe.test(text.slice(end)) || anyWaitingRe.test(lineAfter(text, end)) ? match : `${match} :${CONFIG.waitingEmoji}:`;
     });
   }
 
@@ -474,6 +478,48 @@
       || (Array.isArray(el.elements) && hasWaiting(el.elements)));
   }
 
+  // A link's waiting emoji (or its "Merged." tick) usually follows it directly, but it may also come after a
+  // description on the same line: "<link> Adds the summary job. :waiting-for-review:". It then belongs to the
+  // nearest review link before it, when no other review link and no line break is between them.
+  const isReviewLinkEl = (el) => el.type === 'link' && isReviewUrl(el.url);
+  const hasLineBreak = (el) => el.type === 'text' && el.text.includes('\n');
+
+  // Index of the waiting emoji that belongs to the review link at `i` in `elements`, or -1.
+  function attachedWaiting(elements, i) {
+    for (let j = i + 1; j < elements.length; j++) {
+      const el = elements[j];
+      if (isReviewLinkEl(el)) return -1;
+      if (isWaitingEmoji(el)) return j;
+      if (hasLineBreak(el)) return -1;
+    }
+    return -1;
+  }
+
+  // The "Merged." or "Reviewed." text and the tick after it that belong to the review link at `i`, as
+  // { word, tick } (indexes), or null. The text may be more than the word ("Adds the job. Merged."), in
+  // which case what is before the word is kept.
+  function attachedDone(elements, i) {
+    const suffix = new RegExp(`${doneWordPattern()}\\s*$`, 'i');
+    for (let j = i + 1; j < elements.length; j++) {
+      const el = elements[j];
+      if (isReviewLinkEl(el)) return null;
+      if (el.type === 'emoji' && el.name === CONFIG.replacementEmoji) {
+        let k = j - 1;
+        while (k > i && elements[k].type === 'text' && elements[k].text.trim() === '') k--;
+        if (k > i && elements[k].type === 'text' && suffix.test(elements[k].text)) return { word: k, tick: j };
+        continue;
+      }
+      if (hasLineBreak(el)) return null;
+    }
+    return null;
+  }
+
+  // Puts a space at the end of `out` unless it already ends in one.
+  function endWithSpace(out) {
+    const last = out[out.length - 1];
+    if (!(last && last.type === 'text' && /\s$/.test(last.text))) out.push({ type: 'text', text: ' ' });
+  }
+
   // Edit what directly follows the review link number `state.index` (counting every Gerrit, GitHub, Jira or Confluence
   // link in the message, in order): the waiting emoji becomes "Merged. :thin-tick:", or with
   // `state.revert` the "Merged. :thin-tick:" becomes the waiting emoji. The link must have the URL the
@@ -498,15 +544,26 @@
       const gap = elements.slice(i + 1, j);
       const next = elements[j];
       if (state.revert) {
-        // "Merged." text, optional spaces, then the tick.
-        if (!(next && next.type === 'text' && isDoneWord(next.text))) continue;
-        let k = j + 1;
-        while (k < elements.length && elements[k].type === 'text' && elements[k].text.trim() === '') k++;
-        if (!(elements[k] && elements[k].type === 'emoji' && elements[k].name === CONFIG.replacementEmoji)) continue;
-        out.push(...gap);
-        if (gap.length === 0) out.push({ type: 'text', text: ' ' });
+        // "Merged." text, optional spaces, then the tick: directly after the link, or after a description on the same line.
+        let word = -1;
+        let tick = -1;
+        if (next && next.type === 'text' && isDoneWord(next.text)) {
+          let k = j + 1;
+          while (k < elements.length && elements[k].type === 'text' && elements[k].text.trim() === '') k++;
+          if (elements[k] && elements[k].type === 'emoji' && elements[k].name === CONFIG.replacementEmoji) { word = j; tick = k; }
+        }
+        if (tick < 0) {
+          const found = attachedDone(elements, i);
+          if (found) { word = found.word; tick = found.tick; }
+        }
+        if (tick < 0) continue;
+        out.push(...elements.slice(i + 1, word)); // the spaces, or the description
+        const wordEl = elements[word];
+        const before = wordEl.text.replace(new RegExp(`${doneWordPattern()}\\s*$`, 'i'), '');
+        if (before.trim() !== '') out.push({ ...wordEl, text: before }); // text that shared the element with the word
+        endWithSpace(out);
         out.push({ type: 'emoji', name: CONFIG.waitingEmoji });
-        i = k;
+        i = tick;
         changed = true;
         continue;
       }
@@ -528,9 +585,34 @@
           i = k - 1;
         }
         changed = true;
+      } else {
+        // Not directly after the link: the waiting emoji after a description on the same line.
+        const w = attachedWaiting(elements, i);
+        if (w >= 0) {
+          out.push(...elements.slice(i + 1, w)); // the description
+          endWithSpace(out);
+          let e = w;
+          while (e < elements.length && isWaitingEmoji(elements[e])) e++;
+          out.push(...replacementElements(doneTextFor(el.url)));
+          i = e - 1;
+          changed = true;
+        }
       }
     }
     return { elements: out, changed };
+  }
+
+  // The rest of the line after position `end` of the mrkdwn text, up to the next review link.
+  function lineAfter(text, end) {
+    let stop = text.indexOf('\n', end);
+    if (stop < 0) stop = text.length;
+    const linkRe = /<(https?:[^|>]+)(?:\|[^>]*)?>/g;
+    linkRe.lastIndex = end;
+    let m;
+    while ((m = linkRe.exec(text)) && m.index < stop) {
+      if (isReviewUrl(m[1])) { stop = m.index; break; }
+    }
+    return text.slice(end, stop);
   }
 
   // Same on the mrkdwn text, where links look like <url> or <url|label>.
@@ -547,10 +629,16 @@
       const textUrl = m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'); // &amp; last: Slack escapes the text
       if (!sameUrl(textUrl, link.url)) return text;
       const end = m.index + m[0].length;
-      const r = text.slice(end).match(run);
-      if (!r) return text;
       const put = revert ? `:${CONFIG.waitingEmoji}:` : `*${doneTextFor(textUrl)}* :${CONFIG.replacementEmoji}:`;
-      return `${text.slice(0, end)}${r[1] || ' '}${put}${text.slice(end + r[0].length)}`;
+      const r = text.slice(end).match(run);
+      if (r) return `${text.slice(0, end)}${r[1] || ' '}${put}${text.slice(end + r[0].length)}`;
+      // Not directly after the link: after a description on the same line.
+      const later = revert
+        ? new RegExp(`^([\\s\\S]*?)(\\s*)\\*?${doneWordPattern()}\\*?\\s*:${escapeRe(CONFIG.replacementEmoji)}:`, 'i')
+        : new RegExp(`^([\\s\\S]*?)(\\s*)(?:${token})+`);
+      const r2 = lineAfter(text, end).match(later);
+      if (!r2) return text;
+      return `${text.slice(0, end + r2[1].length)}${r2[2] || ' '}${put}${text.slice(end + r2[0].length)}`;
     }
     return text;
   }
@@ -796,14 +884,17 @@
   }
 
   /* ---- Review level: click the waiting emoji on a message in review to cycle it ---- */
-  // One waiting emoji is a normal review, two is a more thorough review, and 🤪 asks for a sanity check.
-  // Clicking cycles one -> two -> 🤪 -> one. Each "run" of adjacent waiting emoji in a message (for
+  // One waiting emoji is a normal review, two is a more thorough review, 🤪 asks for a sanity check and
+  // :claude: asks for a review with Claude. Clicking cycles one -> two -> 🤪 -> :claude: -> one. Each "run" of adjacent waiting emoji in a message (for
   // example the one after each link) is cycled on its own: the run you click, counted in reading order.
   const sanityElement = () => ({ type: 'emoji', name: 'zany_face', unicode: '1f92a' });
-  const levelElements = (level) => (level === 3 ? [sanityElement()]
+  const CLAUDE_EMOJI = 'claude';
+  const claudeElement = () => ({ type: 'emoji', name: CLAUDE_EMOJI });
+  const levelElements = (level) => (level === 4 ? [claudeElement()] : level === 3 ? [sanityElement()]
     : Array.from({ length: level }, () => ({ type: 'emoji', name: CONFIG.waitingEmoji })));
-  const levelOfRun = (run) => (run.some((el) => el.name === 'zany_face') ? 3 : Math.min(run.length, 2));
-  const nextLevel = (level) => (level % 3) + 1;
+  const levelOfRun = (run) => (run.some((el) => el.name === CLAUDE_EMOJI) ? 4
+    : run.some((el) => el.name === 'zany_face') ? 3 : Math.min(run.length, 2));
+  const nextLevel = (level) => (level % 4) + 1;
 
   // Text elements holding a literal 🤪 are split so that each one is an emoji element of its own.
   function splitUnicode(elements) {
@@ -857,9 +948,10 @@
     let n = 0;
     return text.replace(new RegExp(`(?:${tokens.join('|')})+`, 'g'), (run) => {
       if (n++ !== target) return run;
-      const level = /zany_face|🤪/.test(run) ? 3 : Math.min((run.match(new RegExp(`:${escapeRe(CONFIG.waitingEmoji)}:`, 'g')) || []).length, 2);
+      const level = run.includes(`:${CLAUDE_EMOJI}:`) ? 4 : /zany_face|🤪/.test(run) ? 3
+        : Math.min((run.match(new RegExp(`:${escapeRe(CONFIG.waitingEmoji)}:`, 'g')) || []).length, 2);
       if (level !== expect) return run;
-      return to === 3 ? ':zany_face:' : `:${CONFIG.waitingEmoji}:`.repeat(to);
+      return to === 4 ? `:${CLAUDE_EMOJI}:` : to === 3 ? ':zany_face:' : `:${CONFIG.waitingEmoji}:`.repeat(to);
     });
   }
 
@@ -892,7 +984,17 @@
     return part.textContent.replace(/[\u200b-\u200d\ufeff]/g, '');
   };
 
-  // The review links (Gerrit, GitHub, Jira and Confluence) of a message, in order, each with whether a waiting emoji follows it.
+  // True when a line break (a <br> or a newline) is rendered between two nodes.
+  const lineBreakBetween = (a, b) => {
+    const range = document.createRange();
+    range.setStartAfter(a);
+    range.setEndBefore(b);
+    const part = range.cloneContents();
+    return !!part.querySelector('br') || part.textContent.includes('\n');
+  };
+
+  // The review links (Gerrit, GitHub, Jira and Confluence) of a message, in order, each with whether a waiting emoji follows it,
+  // directly or after a description on the same line (the same list item, no other review link and no line break between).
   function reviewLinkInfo(host) {
     const attrs = LEVEL_ATTRS();
     const ticks = Array.from(host.querySelectorAll(`[data-stringify-emoji=":${CONFIG.replacementEmoji}:"]`))
@@ -903,21 +1005,27 @@
       .filter((s) => attrs.includes(s.getAttribute('data-stringify-emoji'))
         && outermostEmoji(s) === s && !s.closest('[data-qa*="reaction"]'));
     const follows = (a, s) => (a.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING) && !a.contains(s);
+    const blockOf = (n) => n.closest('li, .p-rich_text_section, blockquote, pre');
+    const sameLine = (a, s) => blockOf(a) === blockOf(s)
+      && !anchors.some((o) => o !== a && follows(a, o) && follows(o, s))
+      && !lineBreakBetween(a, s);
+    const doneSuffix = new RegExp(`${doneWordPattern()}\\s*$`, 'i');
     return anchors.map((a, index) => ({
       index,
       href: a.href,
-      merged: ticks.some((t) => follows(a, t) && isDoneWord(textBetween(a, t))),
-      waiting: emoji.some((s) => (a.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING)
-        && !a.contains(s) && textBetween(a, s).trim() === ''),
+      merged: ticks.some((t) => follows(a, t)
+        && (isDoneWord(textBetween(a, t)) || (sameLine(a, t) && doneSuffix.test(textBetween(a, t))))),
+      waiting: emoji.some((s) => follows(a, s) && (textBetween(a, s).trim() === '' || sameLine(a, s))),
     }));
   }
 
   // What identifies a review link on its button: the Gerrit change number (.../+/167746 or .../c/167746)
   // or the GitHub pull request or issue number (.../pull/123), the Jira issue key (.../browse/ABC-123) or the
-  // Confluence page ID (.../pages/12345). Falls back to its place in the message.
+  // Confluence page ID (.../pages/12345) or short link code (.../wiki/x/RgCgY). Falls back to its place in the message.
   function reviewNumber(url, index) {
     const m = url.match(/\/\+\/(\d+)/) || url.match(/\/c\/(\d+)/) || url.match(/\/(?:pull|issues)\/(\d+)/)
-      || url.match(/\/browse\/([A-Z][A-Z0-9]*-\d+)/i) || url.match(/\/pages\/(\d+)/);
+      || url.match(/\/browse\/([A-Z][A-Z0-9]*-\d+)/i) || url.match(/\/pages\/(\d+)/)
+      || url.match(/\/wiki\/x\/([A-Za-z0-9_-]+)/);
     return m ? m[1] : String(index + 1);
   }
 
@@ -963,8 +1071,9 @@
     return runs;
   }
 
-  // The review level a run of emoji shows: one or two waiting emoji, or 3 for the sanity check.
-  const runLevel = (run) => (run.some((s) => ['🤪', ':zany_face:'].includes(s.getAttribute('data-stringify-emoji'))) ? 3 : Math.min(run.length, 2));
+  // The review level a run of emoji shows: one or two waiting emoji, 3 for the sanity check, 4 for :claude:.
+  const runLevel = (run) => (run.some((s) => s.getAttribute('data-stringify-emoji') === `:${CLAUDE_EMOJI}:`) ? 4
+    : run.some((s) => ['🤪', ':zany_face:'].includes(s.getAttribute('data-stringify-emoji'))) ? 3 : Math.min(run.length, 2));
 
   // Which run the clicked emoji belongs to: its index, the emoji of that run, and its level, as
   // { index, run, level }.
@@ -1082,7 +1191,7 @@
   // Hides the real emoji of the group and draws the level it is going to have in their place, pulsing.
   function showPreview(p) {
     p.run = liveRun(p.ts, p.target, p.run, nearOf(p));
-    const tpl = p.to === 3 ? null : waitingTemplate(p.run);
+    const tpl = p.to >= 3 ? null : waitingTemplate(p.run);
     if (!p.preview || !p.preview.isConnected) {
       const first = p.run[0];
       const anchor = first.closest('.c-emoji') || first;
@@ -1097,7 +1206,11 @@
     }
     hideEmoji(p, p.run);
     const parts = [];
-    if (p.to === 3) {
+    if (p.to === 4) {
+      const img = p.run.find((x) => x.getAttribute('data-stringify-emoji') === `:${CLAUDE_EMOJI}:`)
+        || Array.from(document.querySelectorAll(`img[data-stringify-emoji=":${CLAUDE_EMOJI}:"]`)).find((i) => !i.closest('[data-qa*="reaction"]'));
+      parts.push(img ? previewEmoji(img) : document.createTextNode(`:${CLAUDE_EMOJI}:`));
+    } else if (p.to === 3) {
       const zany = document.createElement('span');
       zany.className = `${LEVEL_TAG_CLASS}-zany`;
       zany.textContent = CONFIG.waitingUnicode[0];
