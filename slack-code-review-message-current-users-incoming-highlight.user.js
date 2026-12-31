@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Slack highlight pinned reviews waiting for you
 // @namespace    https://github.com/nevdelap
-// @version      1.3.2
-// @description  Outlines pinned messages in a configured channel: blue when someone else asks you to review, red when you posted them.
+// @version      1.4.1
+// @description  Outlines pinned messages in a configured channel: blue when someone else asks you to review, red when you posted them. A button on the Pins tab shows only those.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
 // @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
@@ -88,6 +88,11 @@
     });
   }
 
+  // Whether the Pins tab shows only the red and blue messages. Saved, so it stays as it was when you
+  // go to another place in Slack and come back, or reload.
+  const FILTER_KEY = 'pinsFilterOn';
+  let pinsFilterOn = hasStorage ? !!GM_getValue(FILTER_KEY, false) : false;
+
   /* ======================================================================
    * Helpers
    * ====================================================================== */
@@ -100,6 +105,8 @@
   const BELOW_ATTR = 'data-phn-below'; // touches a highlighted message below
   const READY_ATTR = 'data-phn-ready'; // the layout around it has settled, so its line can show
   const STYLE_ID = 'phn-style';
+  const FILTER_STYLE_ID = 'phn-pinsfilter-style'; // rules that hide and move Pins tab items, rewritten on every pass
+  const BAR_CLASS = 'phn-pinsbar';
   const BADGES_CLASS = 'pma-badge'; // the row the aging counters script draws
   const log = (...args) => { if (CONFIG.debug) console.debug('[slack-code-review-message-current-users-incoming-highlight]', ...args); };
 
@@ -133,6 +140,14 @@
       /* A message touching a highlighted one above it leaves out its top line, so the two share the line below the upper one. */
       [${MARK_ATTR}][${ABOVE_ATTR}]::after { border-top-width: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
       [${MARK_ATTR}][${BELOW_ATTR}]::after { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+      /* The button takes the place of the "Pinned messages" title at the top of the Pins tab. */
+      ${'[data-qa="tabs_content_container"]'} h2:has(> .${BAR_CLASS}) > :not(.${BAR_CLASS}) { display: none; }
+      .${BAR_CLASS} { display: inline-flex; align-items: center; gap: 8px; }
+      .${BAR_CLASS} button { font: inherit; font-size: 13px; line-height: 1.2; padding: 3px 10px; border-radius: 6px; cursor: pointer;
+        color: inherit; background: transparent; border: 1px solid rgba(128,128,128,.6); }
+      .${BAR_CLASS} button:hover { background: rgba(128,128,128,.2); }
+      .${BAR_CLASS} button[aria-pressed="true"] { background: rgba(29,155,209,.2); border-color: #1d9bd1; }
+      .${BAR_CLASS} span { font-size: 12px; font-weight: normal; opacity: .7; }
     `;
     document.head.appendChild(style);
   }
@@ -313,6 +328,118 @@
     return count;
   }
 
+  // The Pins tab filter. Slack positions every item of the list itself (position: absolute with its own
+  // top), so hiding an item would leave a gap. The items that stay are moved up, and the list is made
+  // shorter, by rules in a style element of our own: unlike a style set on Slack's elements, they
+  // survive Slack redrawing the item. The outlines do not depend on any of this: they are set on every
+  // item either way.
+  const PINS_TAB = '[data-qa="tabs_content_container"]';
+  function clearPinsFilter() {
+    const st = document.getElementById(FILTER_STYLE_ID);
+    if (st) st.remove();
+    document.querySelectorAll(`.${BAR_CLASS}`).forEach((b) => b.remove());
+    unwatchPins();
+  }
+
+  // The height of each Pins tab item, remembered by key while it is on show, because a hidden item
+  // measures 0. A changed height (an image loads, the pills change) is noticed by the ResizeObserver.
+  const pinHeights = new Map();
+  const PINS_GAP = 8; // space between a red and a blue item, so their outlines do not touch
+  const PIN_KEY = /^(?:[A-Z0-9]+-)?\d+\.\d+$/;
+  // Items being watched. A newly watched item reports once at once, which finds its height equal to the remembered one and
+  // does nothing; only a different height schedules a pass.
+  const pinsWatched = new Set();
+  const pinsResize = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const key = entry.target.getAttribute('data-item-key');
+      const h = entry.target.getBoundingClientRect().height;
+      if (h > 0 && Math.abs(h - (pinHeights.get(key) || 0)) > 0.5) { schedule(); return; }
+    }
+  }) : null;
+  const unwatchPins = () => { if (pinsResize) pinsResize.disconnect(); pinsWatched.clear(); };
+
+  function layoutPinsFilter() {
+    const tab = document.querySelector(PINS_TAB);
+    const title = tab && tab.querySelector('h2'); // "Pinned messages"; the button takes its place
+    const child = tab && tab.querySelector('.c-scrollbar__child');
+    const scroller = child && child.querySelector('[data-qa="slack_kit_list"]');
+    // Every item Slack has drawn in the list, including a placeholder or an unavailable pin: all must be placed or hidden.
+    const items = tab ? Array.from(tab.querySelectorAll('[data-qa="virtual-list-item"][data-item-key]'))
+      .filter((i) => PIN_KEY.test(i.getAttribute('data-item-key')) && !i.querySelector('[data-qa="message_container"]')) : [];
+    if (!title || !child || !scroller || !items.length) { clearPinsFilter(); return; }
+    const topOf = (i) => parseFloat(i.style.top || '0');
+    const byTop = items.slice().sort((a, b) => topOf(a) - topOf(b));
+    for (const item of byTop) {
+      const h = item.getBoundingClientRect().height;
+      if (h > 0) pinHeights.set(item.getAttribute('data-item-key'), h);
+    }
+
+    // Slack draws only the items near its own scroll position. The filter moves items up and shortens the list,
+    // so it can only be right when every pinned message is drawn: the first starts at 0 and the last ends at the list's
+    // own height (Slack's inline height, which our rule hides but does not change).
+    const total = parseFloat(scroller.style.height || '0');
+    const last = byTop[byTop.length - 1];
+    const lastH = pinHeights.get(last.getAttribute('data-item-key'));
+    const complete = topOf(byTop[0]) <= 2 && lastH !== undefined && total > 0 && Math.abs(topOf(last) + lastH - total) <= 4;
+
+    let bar = title.querySelector(`:scope > .${BAR_CLASS}`);
+    if (!bar) {
+      document.querySelectorAll(`.${BAR_CLASS}`).forEach((b) => b.remove());
+      bar = document.createElement('span');
+      bar.className = BAR_CLASS;
+      bar.setAttribute('data-stringify-ignore', 'true');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        pinsFilterOn = !pinsFilterOn;
+        if (hasStorage) GM_setValue(FILTER_KEY, pinsFilterOn);
+        schedule();
+      });
+      const count = document.createElement('span');
+      bar.append(button, count);
+    }
+    if (bar.parentElement !== title) title.appendChild(bar);
+    const marked = items.filter((i) => i.hasAttribute(MARK_ATTR));
+    const button = bar.querySelector('button');
+    button.textContent = 'Mine and for me only';
+    button.setAttribute('aria-pressed', String(pinsFilterOn));
+    button.setAttribute('aria-label', 'Pinned messages: mine and for me only');
+    button.title = 'Show only the pinned messages you posted (red) or that ask you to review (blue)';
+    const filtering = pinsFilterOn && complete;
+    bar.querySelector('span').textContent = !pinsFilterOn ? ''
+      : complete ? `${marked.length} of ${items.length} shown` : 'list too long to filter, showing all';
+
+    let st = document.getElementById(FILTER_STYLE_ID);
+    if (!filtering) { if (st) st.remove(); unwatchPins(); return; }
+    let y = 0;
+    const rules = [];
+    const kept = new Set();
+    let prevColour = null;
+    for (const item of byTop) {
+      const sel = `${PINS_TAB} [data-item-key="${CSS.escape(item.getAttribute('data-item-key'))}"]`;
+      if (item.hasAttribute(MARK_ATTR)) {
+        const colour = item.getAttribute(MARK_ATTR);
+        if (prevColour && prevColour !== colour) y += PINS_GAP; // only between a red and a blue; the same colour touches and shares one line
+        prevColour = colour;
+        rules.push(`${sel} { top: ${y}px !important; }`);
+        y += pinHeights.get(item.getAttribute('data-item-key')) || item.getBoundingClientRect().height;
+        kept.add(item);
+      } else {
+        rules.push(`${sel} { display: none !important; }`);
+      }
+    }
+    if (pinsResize) {
+      for (const item of pinsWatched) if (!kept.has(item)) { pinsResize.unobserve(item); pinsWatched.delete(item); }
+      for (const item of kept) if (!pinsWatched.has(item)) { pinsResize.observe(item); pinsWatched.add(item); }
+    }
+    rules.push(`${PINS_TAB} [data-qa="slack_kit_list"] { height: ${y}px !important; }`);
+    if (!st) { st = document.createElement('style'); st.id = FILTER_STYLE_ID; document.head.appendChild(st); }
+    const text = rules.join('\n');
+    if (st.textContent !== text) st.textContent = text;
+  }
+
   // Marks highlighted messages that touch another highlighted message, so the shared edge is drawn
   // once. The line is drawn inside each message (an outline outside it is clipped by Slack's list).
   const PANE_SELECTOR = `[data-qa="message_pane"], [data-qa="threads_flexpane"], ${THREADS_VIEW}`; // none for the Pins tab
@@ -398,6 +525,7 @@
   function clearAll() {
     // The Threads view is handled on its own, whatever the page address says.
     document.querySelectorAll(`[${MARK_ATTR}]`).forEach((el) => { if (!el.closest(THREADS_VIEW)) unmark(el); });
+    clearPinsFilter();
   }
 
   /* ======================================================================
@@ -417,6 +545,7 @@
       } else {
         injectStyle();
         counts = `${processMainList()} in list, ${processPinsTab()} in Pins tab, ${processThreadPane()} in thread pane`;
+        layoutPinsFilter();
       }
       if (document.querySelector(THREADS_VIEW)) {
         injectStyle();
