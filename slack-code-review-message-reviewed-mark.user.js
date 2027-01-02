@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         Slack mark pinned reviews as reviewed
 // @namespace    https://github.com/nevdelap
-// @version      1.0.0
+// @version      1.0.1
 // @description  Adds a "Mark reviewed" button to the pinned messages that are highlighted for you, remembers when you pressed it, and flags the message again if anyone replies afterwards.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
-// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
-// @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-reviewed-mark.user.js
-// @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-reviewed-mark.user.js
+// @homepageURL  https://github.com/nevdelaporg/tampermonkey-userscripts
+// @updateURL    https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/slack-code-review-message-reviewed-mark.user.js
+// @downloadURL  https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/slack-code-review-message-reviewed-mark.user.js
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand

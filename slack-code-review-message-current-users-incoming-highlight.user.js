@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         Slack highlight pinned reviews waiting for you
 // @namespace    https://github.com/nevdelap
-// @version      1.4.1
+// @version      1.4.2
 // @description  Outlines pinned messages in a configured channel: blue when someone else asks you to review, red when you posted them. A button on the Pins tab shows only those.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
-// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
-// @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-current-users-incoming-highlight.user.js
-// @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-current-users-incoming-highlight.user.js
+// @homepageURL  https://github.com/nevdelaporg/tampermonkey-userscripts
+// @updateURL    https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/slack-code-review-message-current-users-incoming-highlight.user.js
+// @downloadURL  https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/slack-code-review-message-current-users-incoming-highlight.user.js
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand

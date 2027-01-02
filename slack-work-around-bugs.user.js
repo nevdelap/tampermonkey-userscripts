@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         Slack work around bugs
 // @namespace    https://github.com/nevdelap
-// @version      1.0.0
+// @version      1.0.1
 // @description  Works around bugs in Slack. Disables "Edit message" in the Pins tab, where it fails and leaves Slack stuck.
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
-// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
-// @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-work-around-bugs.user.js
-// @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-work-around-bugs.user.js
+// @homepageURL  https://github.com/nevdelaporg/tampermonkey-userscripts
+// @updateURL    https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/slack-work-around-bugs.user.js
+// @downloadURL  https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/slack-work-around-bugs.user.js
 // @grant        none
 // @noframes
 // ==/UserScript==
