@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         Slack code review message management
 // @namespace    https://github.com/nevdelap
-// @version      1.7.0
+// @version      1.7.1
 // @description  Adds "Complete" to your pinned messages in a configured channel (unpins, one bold "Merged. :thin-tick:", or "Reviewed. :thin-tick:" after a Jira or Confluence link, adds :tickdone:) and "In Review" to your unpinned messages with Gerrit, GitHub, Jira or Confluence links (pins, bolds the subject line, adds :waiting-for-review: after the links, removes :tickdone:).
 // @match        https://app.slack.com/client/*
 // @run-at       document-idle
-// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
-// @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-management.user.js
-// @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/slack-code-review-message-management.user.js
+// @homepageURL  https://github.com/nevdelaporg/tampermonkey-userscripts
+// @updateURL    https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/slack-code-review-message-management.user.js
+// @downloadURL  https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/slack-code-review-message-management.user.js
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand

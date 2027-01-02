@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         Gerrit Review Checkbox Toggle
 // @namespace    http://tampermonkey.net/
-// @version      1.9.2
+// @version      1.9.3
 // @description  Press \ to toggle the "Mark as reviewed" checkbox on Gerrit diff pages
 // @author       You
 // @match        https://*/*
-// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
-// @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-review-checkbox-toggle.user.js
-// @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/gerrit-review-checkbox-toggle.user.js
+// @homepageURL  https://github.com/nevdelaporg/tampermonkey-userscripts
+// @updateURL    https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/gerrit-review-checkbox-toggle.user.js
+// @downloadURL  https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/gerrit-review-checkbox-toggle.user.js
 // @grant        none
 // ==/UserScript==
 

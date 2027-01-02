@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         Jira show full description
 // @namespace    https://github.com/nevdelap
-// @version      1.1.2
+// @version      1.1.3
 // @description  Shows the whole Description of a Jira Cloud issue, instead of the collapsed one with a "Show full description" button.
 // @match        https://*.atlassian.net/*
 // @exclude      https://*.atlassian.net/wiki/*
 // @run-at       document-start
-// @homepageURL  https://github.com/nevdelap/tampermonkey-userscripts
-// @updateURL    https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/jira-show-full-description.user.js
-// @downloadURL  https://raw.githubusercontent.com/nevdelap/tampermonkey-userscripts/main/jira-show-full-description.user.js
+// @homepageURL  https://github.com/nevdelaporg/tampermonkey-userscripts
+// @updateURL    https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/jira-show-full-description.user.js
+// @downloadURL  https://raw.githubusercontent.com/nevdelaporg/tampermonkey-userscripts/main/jira-show-full-description.user.js
 // @grant        none
 // @noframes
 // ==/UserScript==
